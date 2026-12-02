@@ -13,6 +13,8 @@ function getTrustedOrigins() {
   const origins = [
     'http://localhost:3101',
     'http://127.0.0.1:3101',
+    'http://localhost:3102',
+    'http://127.0.0.1:3102',
     'http://localhost:3000',
     'http://127.0.0.1:3000',
     'https://d3im3r-class.vercel.app',
@@ -23,6 +25,34 @@ function getTrustedOrigins() {
   if (process.env.VERCEL_PROJECT_PRODUCTION_URL)
     origins.push(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
   return Array.from(new Set(origins.filter(Boolean)));
+}
+
+function getAllowedHosts(): string[] {
+  const hosts = [
+    'localhost:3101',
+    '127.0.0.1:3101',
+    'localhost:3102',
+    '127.0.0.1:3102',
+    'localhost:3000',
+    '127.0.0.1:3000',
+    'd3im3r-class.vercel.app',
+    '*.vercel.app',
+  ];
+  const candidates = [
+    process.env.BETTER_AUTH_URL,
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : undefined,
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    try {
+      hosts.push(new URL(raw).host);
+    } catch {}
+  }
+  return Array.from(new Set(hosts));
 }
 
 function getAuthSecret(): string {
@@ -46,10 +76,19 @@ function createAuth() {
   return betterAuth({
     database: getDatabase(),
     secret: getAuthSecret(),
-    baseURL:
-      process.env.BETTER_AUTH_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3101',
+    baseURL: {
+      allowedHosts: getAllowedHosts(),
+      fallback:
+        process.env.BETTER_AUTH_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3102',
+      protocol: 'auto',
+    },
     basePath: '/api/auth',
     trustedOrigins: getTrustedOrigins(),
+    advanced: {
+      ipAddress: {
+        ipAddressHeaders: ['x-forwarded-for', 'x-real-ip', 'cf-connecting-ip'],
+      },
+    },
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 6,
@@ -70,6 +109,26 @@ function createAuth() {
     session: {
       expiresIn: 7 * 86400,
       updateAge: 86400,
+      cookieCache: {
+        enabled: true,
+        maxAge: 5 * 60,
+      },
+    },
+    rateLimit: {
+      enabled: true,
+      window: 60,
+      max: 60,
+      storage: 'memory',
+      customRules: {
+        '/sign-in/email': {
+          window: 60,
+          max: 10,
+        },
+        '/sign-in/username': {
+          window: 60,
+          max: 10,
+        },
+      },
     },
     plugins: [
       username({

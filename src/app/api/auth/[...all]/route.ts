@@ -11,6 +11,13 @@ import {
   errorResponse,
 } from '@/features/auth/server/auth';
 import { getAuth } from '@/features/auth/server/better-auth';
+import {
+  checkWindowRateLimit,
+  getAccountIpKey,
+  getClientIp,
+  getRateLimitConfig,
+  resetRateLimitKey,
+} from '@/lib/rate-limiter';
 
 export const runtime = 'nodejs';
 
@@ -91,7 +98,39 @@ export async function POST(request: Request, { params }: { params: Promise<{ all
     if (action === 'setup' || action === 'login') {
       sameOrigin(request);
       const input = await request.json();
+      const rlConfig = getRateLimitConfig();
+      const clientIp = getClientIp(request);
+      const accountKey =
+        action === 'login' && typeof input?.username === 'string' && input.username.trim()
+          ? getAccountIpKey('auth_login', input.username, clientIp)
+          : null;
+
+      if (accountKey && rlConfig.enabled) {
+        const rateResult = checkWindowRateLimit(accountKey, rlConfig.authRequestsPerMinute, 60);
+        if (!rateResult.allowed) {
+          return Response.json(
+            {
+              error:
+                'Demasiados intentos para esta cuenta desde tu conexión. Espera un momento e intenta nuevamente.',
+              retryAfter: rateResult.resetSeconds,
+            },
+            {
+              status: 429,
+              headers: {
+                'Retry-After': rateResult.resetSeconds.toString(),
+                'X-RateLimit-Limit': rateResult.limit.toString(),
+                'X-RateLimit-Remaining': '0',
+                'X-RateLimit-Reset': rateResult.resetSeconds.toString(),
+              },
+            }
+          );
+        }
+      }
+
       const user = action === 'setup' ? await setup(input) : await login(input);
+      if (accountKey) {
+        resetRateLimitKey(accountKey);
+      }
       const sessionRes = await startSession(user);
       const response = Response.json({ user, permissions: roles[user.role].statements });
       const url = new URL(request.url);

@@ -17,7 +17,6 @@ import {
   PanelLeftOpen,
   Search,
   Terminal,
-  Workflow,
   X,
   Settings2,
   LogOut,
@@ -27,8 +26,25 @@ import {
   Upload,
   Lock,
   Clock,
+  Sparkles,
+  KeyRound,
+  Layers,
+  Wrench,
+  BarChart3,
+  Megaphone,
+  Sliders,
 } from 'lucide-react';
-import type { Catalog, Lesson, Subject } from '../model/types';
+import type { Catalog, Lesson, Subject, SupportResource } from '../model/types';
+import { getSubjectAreaMeta } from '../model/subject-areas';
+import { SubjectAreaIllustration } from './subject-area-icon';
+import { StudentCodeEnrollModal } from './student-code-enroll-modal';
+import { SupportResourcesPanel } from '@/shared/components/support-resources-panel';
+import { RefreshButton } from '@/shared/components/refresh-button';
+import { RoleHelpButton } from '@/shared/components/role-help-button';
+import { ProgressTrackerCard } from '@/components/ui/progress-tracker-card';
+import { ProfileCompletionCheck } from '@/features/auth/components/profile-completion-check';
+import { AnnouncementFeedWidget } from '@/features/announcements/components/announcement-feed-widget';
+import { useAppRefresh } from '@/lib/app-refresh';
 import { Button } from '@/components/ui/button';
 import { BrandSignature } from '@/features/theme/brand-signature';
 import { ThemeControls } from '@/features/theme/theme-toggle';
@@ -40,6 +56,31 @@ import { authClient } from '@/features/auth/client';
 const ToolsPanel = dynamic(
   () => import('@/features/tools/components/tools-panel').then((m) => m.ToolsPanel),
   { loading: () => <p className="p-8">Cargando herramientas…</p> }
+);
+const ToolsHub = dynamic(
+  () => import('@/features/tools/components/tools-hub').then((m) => m.ToolsHub),
+  { loading: () => <p className="p-8">Cargando centro de herramientas…</p> }
+);
+const CourseAnalyticsPanel = dynamic(
+  () =>
+    import('@/features/analytics/components/course-analytics-panel').then(
+      (m) => m.CourseAnalyticsPanel
+    ),
+  { loading: () => <p className="p-8">Cargando analítica…</p> }
+);
+const AnnouncementManager = dynamic(
+  () =>
+    import('@/features/announcements/components/announcement-manager').then(
+      (m) => m.AnnouncementManager
+    ),
+  { loading: () => <p className="p-8">Cargando comunicados…</p> }
+);
+const SystemSettingsPanel = dynamic(
+  () =>
+    import('@/features/settings/components/system-settings-panel').then(
+      (m) => m.SystemSettingsPanel
+    ),
+  { loading: () => <p className="p-8">Cargando configuración…</p> }
 );
 import type { User, Progress } from '@/features/auth/types';
 import { hasPermission } from '@/features/auth/client';
@@ -90,6 +131,7 @@ export function Workspace({
       window.location.reload();
     }
   }
+  useAppRefresh(refreshCatalog);
   async function logout() {
     try {
       if (typeof window !== 'undefined') {
@@ -113,6 +155,9 @@ export function Workspace({
     [ready, setReady] = useState(false),
     [returnToAdmin, setReturnToAdmin] = useState(false),
     [mobile, setMobile] = useState(false);
+  const [enrollModalOpen, setEnrollModalOpen] = useState(false);
+  const [enrollModalInitialCode, setEnrollModalInitialCode] = useState('');
+  const [subjectResources, setSubjectResources] = useState<SupportResource[]>([]);
   const canManageCampus = hasPermission(user, { campus: ['manage'] }),
     canUseTools = hasPermission(user, { tools: ['use'] }),
     canInspectSource = hasPermission(user, { tools: ['inspectSource'] }),
@@ -126,6 +171,11 @@ export function Workspace({
       }
     } catch {}
     const params = new URLSearchParams(location.search);
+    const codeParam = params.get('code');
+    if (codeParam) {
+      setEnrollModalInitialCode(codeParam.toUpperCase());
+      setEnrollModalOpen(true);
+    }
     const id = params.get('class');
     if (catalog.lessons.some((l) => l.id === id)) {
       setLessonId(id);
@@ -352,6 +402,17 @@ export function Workspace({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
   const selectedSubject = catalog.subjects.find((s) => s.id === subjectSelection);
+
+  useEffect(() => {
+    if (selectedSubject) {
+      fetch(`/api/catalog/resources?subjectId=${selectedSubject.id}`)
+        .then((res) => (res.ok ? res.json() : []))
+        .then((data) => setSubjectResources(data))
+        .catch(() => setSubjectResources([]));
+    } else {
+      setSubjectResources([]);
+    }
+  }, [selectedSubject]);
   const subjectLessons = selectedSubject
     ? catalog.lessons.filter((l) => l.subjectId === selectedSubject.id)
     : [];
@@ -390,43 +451,13 @@ export function Workspace({
             )}
             {institution.shortName}
           </span>
-          {s.icon === 'robot' ? (
-            <div className="robot-illustration">
-              <div className="orbit orbit-one" />
-              <div className="orbit orbit-two" />
-              <div className="node node-one" />
-              <div className="node node-two" />
-              <div className="node node-three" />
-              <Workflow size={68} strokeWidth={1.1} />
-              <span>NODO → TÓPICO → MENSAJE</span>
-            </div>
-          ) : (
-            <div className="web-illustration">
-              <div className="mini-browser">
-                <div className="browser-dots">
-                  <i />
-                  <i />
-                  <i />
-                </div>
-                <div className="mini-layout">
-                  <div />
-                  <div />
-                  <div />
-                </div>
-                <div className="mini-lines">
-                  <i />
-                  <i />
-                </div>
-              </div>
-              <span>{'{ display: flex; }'}</span>
-            </div>
-          )}
+          <SubjectAreaIllustration area={s.icon} />
         </div>
         <div className="card-body">
           <div className="eyebrow">
             {s.code}
             <span>•</span>
-            {s.icon === 'robot' ? 'INGENIERÍA' : 'DESARROLLO WEB'}
+            {getSubjectAreaMeta(s.icon).badge}
           </div>
           <h3>{s.name}</h3>
           <p>{s.description || 'Explora los temas y clases disponibles en esta asignatura.'}</p>
@@ -528,12 +559,42 @@ export function Workspace({
           {/* Sección 1: Administración académica (docentes / admins) */}
           {canManageCampus && (
             <div className="sidebar-section">
-              <div className="workspace-label">ADMINISTRACIÓN</div>
+              <div className="workspace-label">DOCENCIA & STUDIO</div>
               <nav>
+                <a
+                  href="/instructor"
+                  className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-xs font-semibold text-amber-950 dark:text-amber-200 bg-amber-100/70 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-950/80 border border-amber-300/80 dark:border-amber-700/60 transition-colors mb-1"
+                >
+                  <Sparkles size={16} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>Studio del Instructor</span>
+                </a>
                 <button className={view === 'admin' ? 'active' : ''} onClick={() => home('admin')}>
                   <Settings2 size={18} />
-                  Gestión docente
+                  Gestión global
                 </button>
+                <button
+                  className={view === 'analytics' ? 'active' : ''}
+                  onClick={() => home('analytics')}
+                >
+                  <BarChart3 size={18} />
+                  Analítica
+                </button>
+                <button
+                  className={view === 'announcements' ? 'active' : ''}
+                  onClick={() => home('announcements')}
+                >
+                  <Megaphone size={18} />
+                  Comunicados
+                </button>
+                {user.role === 'admin' && (
+                  <button
+                    className={view === 'settings' ? 'active' : ''}
+                    onClick={() => home('settings')}
+                  >
+                    <Sliders size={18} />
+                    Configuración
+                  </button>
+                )}
               </nav>
             </div>
           )}
@@ -565,6 +626,15 @@ export function Workspace({
                 <CheckCircle2 size={18} />
                 Mi progreso
               </button>
+              <button
+                type="button"
+                className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-blue-900 dark:text-blue-200 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-950/70 border border-blue-200 dark:border-blue-800/60 transition-colors my-1 text-left w-full"
+                onClick={() => setEnrollModalOpen(true)}
+                title="Ingresar código para unirse a un grupo o cohorte"
+              >
+                <KeyRound size={16} className="text-blue-600 dark:text-blue-400 shrink-0" />
+                <span>Inscribirme con código</span>
+              </button>
             </nav>
           </div>
 
@@ -573,6 +643,13 @@ export function Workspace({
             <div className="sidebar-section">
               <div className="workspace-label">RECURSOS</div>
               <nav>
+                <button
+                  className={view === 'tools-hub' ? 'active' : ''}
+                  onClick={() => home('tools-hub')}
+                >
+                  <Wrench size={18} />
+                  Centro de herramientas
+                </button>
                 <button
                   className={
                     view === 'tools' && (toolLanguage === 'python' || !toolLanguage) ? 'active' : ''
@@ -699,20 +776,39 @@ export function Workspace({
                   ? currentSubject?.name
                   : view === 'admin'
                     ? 'Gestión docente'
-                    : view === 'tools'
-                      ? toolLanguage === 'javascript'
-                        ? 'Entorno Web (JS / HTML / CSS)'
-                        : 'Entorno Python'
-                      : view === 'course'
-                        ? selectedSubject?.name
-                        : view === 'institutions'
-                          ? 'Instituciones'
-                          : view === 'progress'
-                            ? 'Mi progreso'
-                            : 'Mis asignaturas'}
+                    : view === 'analytics'
+                      ? 'Analítica de progreso'
+                      : view === 'announcements'
+                        ? 'Gestión de comunicados'
+                        : view === 'settings'
+                          ? 'Configuración institucional'
+                          : view === 'tools-hub'
+                            ? 'Centro de herramientas'
+                            : view === 'tools'
+                              ? toolLanguage === 'javascript'
+                                ? 'Entorno Web (JS / HTML / CSS)'
+                                : 'Entorno Python'
+                              : view === 'course'
+                                ? selectedSubject?.name
+                                : view === 'institutions'
+                                  ? 'Instituciones'
+                                  : view === 'progress'
+                                    ? 'Mi progreso'
+                                    : 'Mis asignaturas'}
               </strong>
             </div>
             <span className="topbar-right">
+              <RefreshButton />
+              <RoleHelpButton
+                role={user.role}
+                context={
+                  lesson
+                    ? 'reader'
+                    : view === 'tools' || view === 'tools-hub'
+                      ? 'tools'
+                      : 'workspace'
+                }
+              />
               <ThemeControls />
               {canManageCampus && view !== 'admin' && (
                 <Button
@@ -735,7 +831,31 @@ export function Workspace({
               {saveError}
             </div>
           )}
-          {view === 'tools' && canUseTools ? (
+          {view === 'settings' && user.role === 'admin' ? (
+            <SystemSettingsPanel />
+          ) : view === 'announcements' && canManageCampus ? (
+            <AnnouncementManager
+              role={user.role}
+              subjects={catalog.subjects}
+              initialSubjectId={selectedSubject?.id}
+            />
+          ) : view === 'analytics' && canManageCampus ? (
+            <CourseAnalyticsPanel
+              subjects={catalog.subjects}
+              initialSubjectId={selectedSubject?.id}
+            />
+          ) : view === 'tools-hub' && canUseTools ? (
+            <ToolsHub
+              role={user.role}
+              initialSubjectId={selectedSubject?.id}
+              onOpenCodeLab={(language) => {
+                setToolSeed(undefined);
+                setToolLanguage(language);
+                setToolVersion((v) => v + 1);
+                home('tools');
+              }}
+            />
+          ) : view === 'tools' && canUseTools ? (
             <ToolsPanel
               key={toolVersion}
               catalog={catalog}
@@ -949,6 +1069,21 @@ export function Workspace({
                     </div>
                   )}
 
+                  {subjectResources.length > 0 && (
+                    <div className="mb-6 p-4 rounded-xl border border-[var(--border)] bg-white dark:bg-slate-900 shadow-xs">
+                      <div className="flex items-center gap-2 mb-3">
+                        <Layers className="w-4 h-4 text-amber-500" />
+                        <h3 className="font-semibold text-xs text-slate-800 dark:text-slate-100">
+                          Recursos y materiales de apoyo ({subjectResources.length})
+                        </h3>
+                      </div>
+                      <SupportResourcesPanel
+                        resources={subjectResources}
+                        currentLessonId={lessonId}
+                      />
+                    </div>
+                  )}
+
                   {selectedSubject.topics.length === 0 ? (
                     <div
                       className="topic-empty-state"
@@ -1159,6 +1294,30 @@ export function Workspace({
                     <h2>Tu recorrido</h2>
                     <p>El progreso se guarda en tu cuenta.</p>
                   </div>
+                  {(() => {
+                    const totalBlocks = catalog.lessons.reduce(
+                      (acc, l) => acc + l.frames.length,
+                      0
+                    );
+                    const completedBlocks = catalog.lessons.reduce(
+                      (acc, l) => acc + Math.min(progress[l.id]?.length ?? 0, l.frames.length),
+                      0
+                    );
+                    const pct =
+                      totalBlocks > 0 ? Math.round((completedBlocks / totalBlocks) * 100) : 0;
+                    return (
+                      <ProgressTrackerCard
+                        title="Avance general en Aula"
+                        subtitle={`${catalog.lessons.length} clases disponibles en tus asignaturas`}
+                        progressPercentage={pct}
+                        completedCount={completedBlocks}
+                        totalCount={totalBlocks}
+                        completedLabel="bloques leídos"
+                        pendingLabel="por leer"
+                        className="mb-6"
+                      />
+                    );
+                  })()}
                   <div className="progress-lessons">
                     {catalog.lessons.map((l) => {
                       const count = progress[l.id]?.length ?? 0;
@@ -1187,6 +1346,7 @@ export function Workspace({
                 </>
               ) : (
                 <>
+                  <AnnouncementFeedWidget className="mb-6" />
                   <div className="section-title">
                     <div>
                       <h2>
@@ -1279,6 +1439,17 @@ export function Workspace({
           )}
         </div>
       </div>
+
+      {enrollModalOpen && (
+        <StudentCodeEnrollModal
+          initialCode={enrollModalInitialCode}
+          onClose={() => setEnrollModalOpen(false)}
+          onSuccess={async () => {
+            await refreshCatalog();
+          }}
+        />
+      )}
+      <ProfileCompletionCheck />
     </ResourceToolsContext.Provider>
   );
 }

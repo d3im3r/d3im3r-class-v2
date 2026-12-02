@@ -108,6 +108,135 @@ const mathEnvs = new Set([
   'alignat',
   'alignat*',
 ]);
+
+export function parseAlgorithmicItems(raw: string): string[] {
+  let s = raw.replace(/\\(?:Comment|COMMENT)\s*\{([^{}]*)\}/g, (_m, text) => {
+    return ` \\quad\\textit{// ${text.trim()}}`;
+  });
+
+  const cmdPat =
+    /\\(Require|Ensure|State|While|EndWhile|If|Else|ElsIf|EndIf|For|EndFor|ForAll|EndForAll|Repeat|Until|Loop|EndLoop|Function|EndFunction|Procedure|EndProcedure|Return|Print)\b/gi;
+
+  const matches: { cmd: string; index: number; end: number }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = cmdPat.exec(s)) !== null) {
+    matches.push({
+      cmd: m[1].toLowerCase(),
+      index: m.index,
+      end: cmdPat.lastIndex,
+    });
+  }
+
+  if (matches.length === 0) {
+    return s
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+
+  const items: string[] = [];
+  const prefix = s.slice(0, matches[0].index).trim();
+  if (prefix) {
+    items.push(prefix);
+  }
+
+  const getArg = (text: string): [string, string] => {
+    const t = text.trim();
+    if (t.startsWith('{')) {
+      let depth = 1;
+      for (let i = 1; i < t.length; i++) {
+        if (t[i] === '{') depth++;
+        else if (t[i] === '}') {
+          depth--;
+          if (depth === 0) {
+            return [t.slice(1, i).trim(), t.slice(i + 1).trim()];
+          }
+        }
+      }
+    }
+    return ['', t];
+  };
+
+  for (let idx = 0; idx < matches.length; idx++) {
+    const item = matches[idx];
+    const cmd = item.cmd;
+    const start = item.end;
+    const end = idx + 1 < matches.length ? matches[idx + 1].index : s.length;
+    const content = s.slice(start, end).trim();
+
+    if (cmd === 'require') {
+      items.push(`\\textbf{Requiere:} ${content}`);
+    } else if (cmd === 'ensure') {
+      items.push(`\\textbf{Asegura:} ${content}`);
+    } else if (cmd === 'state') {
+      if (content) items.push(content);
+    } else if (cmd === 'while') {
+      const [arg, rest] = getArg(content);
+      const cond = arg || content;
+      const extra = arg && rest ? ` ${rest}` : '';
+      items.push(`\\textbf{mientras} ${cond} \\textbf{hacer}${extra}`);
+    } else if (cmd === 'endwhile') {
+      items.push(`\\textbf{fin mientras}`);
+    } else if (cmd === 'if') {
+      const [arg, rest] = getArg(content);
+      const cond = arg || content;
+      const extra = arg && rest ? ` ${rest}` : '';
+      items.push(`\\textbf{si} ${cond} \\textbf{entonces}${extra}`);
+    } else if (cmd === 'else') {
+      items.push(`\\textbf{si no}${content ? ` ${content}` : ''}`);
+    } else if (cmd === 'elsif') {
+      const [arg, rest] = getArg(content);
+      const cond = arg || content;
+      const extra = arg && rest ? ` ${rest}` : '';
+      items.push(`\\textbf{si no, si} ${cond} \\textbf{entonces}${extra}`);
+    } else if (cmd === 'endif') {
+      items.push(`\\textbf{fin si}`);
+    } else if (cmd === 'for') {
+      const [arg, rest] = getArg(content);
+      const cond = arg || content;
+      const extra = arg && rest ? ` ${rest}` : '';
+      items.push(`\\textbf{para} ${cond} \\textbf{hacer}${extra}`);
+    } else if (cmd === 'endfor') {
+      items.push(`\\textbf{fin para}`);
+    } else if (cmd === 'forall') {
+      const [arg, rest] = getArg(content);
+      const cond = arg || content;
+      const extra = arg && rest ? ` ${rest}` : '';
+      items.push(`\\textbf{para todo} ${cond} \\textbf{hacer}${extra}`);
+    } else if (cmd === 'endforall') {
+      items.push(`\\textbf{fin para todo}`);
+    } else if (cmd === 'repeat') {
+      items.push(`\\textbf{repetir}${content ? ` ${content}` : ''}`);
+    } else if (cmd === 'until') {
+      const [arg, rest] = getArg(content);
+      const cond = arg || content;
+      const extra = arg && rest ? ` ${rest}` : '';
+      items.push(`\\textbf{hasta que} ${cond}${extra}`);
+    } else if (cmd === 'loop') {
+      items.push(`\\textbf{bucle}${content ? ` ${content}` : ''}`);
+    } else if (cmd === 'endloop') {
+      items.push(`\\textbf{fin bucle}`);
+    } else if (cmd === 'function' || cmd === 'procedure') {
+      const [name, rest] = getArg(content);
+      const [params] = getArg(rest);
+      const kind = cmd === 'function' ? 'función' : 'procedimiento';
+      const callSig = name ? `${name}(${params})` : content;
+      items.push(`\\textbf{${kind}} \\textsc{${callSig}}`);
+    } else if (cmd === 'endfunction' || cmd === 'endprocedure') {
+      const kind = cmd === 'endfunction' ? 'función' : 'procedimiento';
+      items.push(`\\textbf{fin ${kind}}`);
+    } else if (cmd === 'return') {
+      items.push(`\\textbf{retornar} ${content}`);
+    } else if (cmd === 'print') {
+      items.push(`\\textbf{imprimir} ${content}`);
+    } else {
+      if (content) items.push(content);
+    }
+  }
+
+  return items;
+}
+
 export function parseBlocks(source: string, diagnostics: Set<string>): Block[] {
   const blocks: Block[] = [];
   let cursor = 0;
@@ -149,9 +278,11 @@ export function parseBlocks(source: string, diagnostics: Set<string>): Block[] {
           title = `Algoritmo: ${plain(captionMatch[1])}`;
           body = body.replace(/\\caption\{[^}]+\}/g, '');
         }
-        const rawSteps = body
-          .replace(/\\(?:begin|end)\{(?:algorithm|algorithmic)\}(?:\[[^\]]*\])?/g, '')
-          .split(/\\(?:State|Statex)\b/)
+        const stripped = body.replace(
+          /\\(?:begin|end)\{(?:algorithm|algorithmic)\}(?:\[[^\]]*\])?/g,
+          ''
+        );
+        const rawSteps = parseAlgorithmicItems(stripped)
           .map((s) => cleanLayout(s))
           .filter(Boolean);
         const items = rawSteps.length
@@ -160,7 +291,7 @@ export function parseBlocks(source: string, diagnostics: Set<string>): Block[] {
         blocks.push({
           type: 'callout',
           title,
-          variant: 'Practice',
+          variant: 'Algorithm',
           content: '',
           children: [{ type: 'list', content: '', variant: 'enumerate', items }],
         });

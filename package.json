@@ -1,11 +1,14 @@
 {
   "name": "d3im3r-class-v2",
-  "version": "2.0.0",
+  "version": "0.0.1-beta",
   "private": true,
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 3102",
     "build": "next build --webpack",
-    "start": "next start --hostname 127.0.0.1 --port 3102",
+    "start": "next start -p ${PORT:-3102}",
     "import:content": "tsx scripts/import-content.ts",
     "test": "tsx --test 'src/**/*.test.ts'",
     "typecheck": "tsc --noEmit",
@@ -34,6 +37,7 @@
     "canvas-confetti": "^1.9.4",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "cmdk": "^1.1.1",
     "exceljs": "^4.4.0",
     "katex": "^0.19.1",
     "lucide-react": "^1.69.0",

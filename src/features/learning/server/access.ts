@@ -5,7 +5,14 @@ import {
   userAccessibleSubjectIds,
 } from '@/features/administration/server/database';
 import { hasPermission } from '@/features/auth/server/permissions';
-import type { Catalog, Institution, Subject, Lesson, Block } from '@/features/catalog/model/types';
+import type {
+  Catalog,
+  Institution,
+  Subject,
+  Lesson,
+  Block,
+  SupportResource,
+} from '@/features/catalog/model/types';
 import type { User, Progress } from '@/features/auth/types';
 
 const parseData = <T>(val: unknown): T => {
@@ -43,6 +50,26 @@ export async function canReadLesson(user: User, id: string): Promise<boolean> {
   let effectivePublishAt: string | null = data.publishAt ?? null;
 
   if (memberGroup) {
+    const groupInfo = await queryOne<{
+      start_date: string | null;
+      end_date: string | null;
+      is_active: boolean | null;
+    }>('SELECT start_date, end_date, is_active FROM subject_groups WHERE id = $1', [
+      memberGroup.group_id,
+    ]);
+    if (groupInfo) {
+      if (groupInfo.is_active === false) return false;
+      const now = Date.now();
+      if (groupInfo.start_date) {
+        const startTime = new Date(groupInfo.start_date).getTime();
+        if (!isNaN(startTime) && now < startTime) return false;
+      }
+      if (groupInfo.end_date) {
+        const endTime = new Date(groupInfo.end_date).getTime();
+        if (!isNaN(endTime) && now > endTime) return false;
+      }
+    }
+
     const release = await queryOne<{ status: string; publish_at: string | null }>(
       'SELECT status, publish_at FROM group_lesson_releases WHERE group_id = $1 AND lesson_id = $2',
       [memberGroup.group_id, row.id]
@@ -165,6 +192,30 @@ export async function userCatalog(user: User): Promise<Catalog> {
   const ids = new Set(subjects.map((s) => s.id));
   const allowedTopicIdSet = new Set(subjects.flatMap((s) => s.topics.map((t) => t.id)));
 
+  const institutionIds = new Set(subjects.map((s) => s.institutionId));
+
+  if (!canReadAll) {
+    const memberInsts = await query<{ institution_id: string }>(
+      'SELECT institution_id FROM institution_members WHERE user_id = $1',
+      [user.id]
+    );
+    for (const im of memberInsts) {
+      institutionIds.add(im.institution_id);
+    }
+  }
+
+  // Si el usuario no tiene materias accesibles y no es admin, evitamos consultas innecesarias
+  if (ids.size === 0 && !canReadAll) {
+    const rawInstitutions = await query<{ id: string; data: unknown }>(
+      'SELECT id, data FROM institutions'
+    );
+    const institutions = rawInstitutions
+      .map((row) => parseData<Institution>(row.data))
+      .filter((i) => institutionIds.has(i.id));
+
+    return { institutions, subjects, lessons: [] };
+  }
+
   const userGroups = !canReadDraft
     ? await query<{ subject_id: string; group_id: string }>(
         'SELECT subject_id, group_id FROM group_members WHERE user_id = $1',
@@ -197,18 +248,33 @@ export async function userCatalog(user: User): Promise<Catalog> {
     });
   }
 
-  const allLessons = await query<{ id: string; subject_id: string; data: unknown; status: string }>(
-    'SELECT id, subject_id, data, status FROM lessons'
-  );
-  const rawLessons = allLessons.filter((row) => ids.has(row.subject_id));
-
-  const lessons: Lesson[] = [];
-  for (const row of rawLessons) {
-    const isBanned = await queryOne(
-      'SELECT 1 FROM subject_bans WHERE user_id = $1 AND subject_id = $2',
-      [user.id, row.subject_id]
+  // Pre-cargar bloqueos de materias para evitar consultas N+1 en el bucle
+  const bannedSubjectSet = new Set<string>();
+  if (!canReadAll) {
+    const bannedRows = await query<{ subject_id: string }>(
+      'SELECT subject_id FROM subject_bans WHERE user_id = $1',
+      [user.id]
     );
-    if (isBanned) continue;
+    for (const b of bannedRows) {
+      bannedSubjectSet.add(b.subject_id);
+    }
+  }
+
+  // Consulta optimizada a lecciones: filtrado en PostgreSQL mediante ANY($1) si no es admin
+  const rawLessons = canReadAll
+    ? await query<{ id: string; subject_id: string; data: unknown; status: string }>(
+        'SELECT id, subject_id, data, status FROM lessons'
+      )
+    : await query<{ id: string; subject_id: string; data: unknown; status: string }>(
+        'SELECT id, subject_id, data, status FROM lessons WHERE subject_id = ANY($1)',
+        [Array.from(ids)]
+      );
+
+  const canReadPublished = hasPermission(user, { lesson: ['readPublished'] });
+  const lessons: Lesson[] = [];
+
+  for (const row of rawLessons) {
+    if (bannedSubjectSet.has(row.subject_id)) continue;
 
     const data = parseData<Lesson>(row.data);
     if (!canReadDraft && !allowedTopicIdSet.has(data.topicId)) {
@@ -247,10 +313,10 @@ export async function userCatalog(user: User): Promise<Catalog> {
           diagnostics: [],
           frames: [],
         });
-      } else if (await canReadLesson(user, row.id)) {
+      } else if (canReadDraft || canReadPublished) {
         lessons.push({ ...data, status: effectiveStatus, publishAt: effectivePublishAt });
       }
-    } else if (canReadDraft && (await canReadLesson(user, row.id))) {
+    } else if (canReadDraft) {
       lessons.push({ ...data, status: effectiveStatus, publishAt: effectivePublishAt });
     }
   }
@@ -264,17 +330,6 @@ export async function userCatalog(user: User): Promise<Catalog> {
   }
 
   lessons.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  const institutionIds = new Set(subjects.map((s) => s.institutionId));
-
-  if (!canReadAll) {
-    const memberInsts = await query<{ institution_id: string }>(
-      'SELECT institution_id FROM institution_members WHERE user_id = $1',
-      [user.id]
-    );
-    for (const im of memberInsts) {
-      institutionIds.add(im.institution_id);
-    }
-  }
 
   const rawInstitutions = await query<{ id: string; data: unknown }>(
     'SELECT id, data FROM institutions'
@@ -295,10 +350,82 @@ export async function userProgress(user: User): Promise<Progress> {
     [user.id]
   );
 
+  if (!rows.length) return result;
+
+  // Evaluar permisos deduplicando por lección para evitar consultas N+1
+  const distinctLessonIds = Array.from(new Set(rows.map((r) => r.lesson_id)));
+  const readableMap = new Map<string, boolean>();
+
+  await Promise.all(
+    distinctLessonIds.map(async (lessonId) => {
+      readableMap.set(lessonId, await canReadLesson(user, lessonId));
+    })
+  );
+
   for (const row of rows) {
-    if (await canReadLesson(user, row.lesson_id)) {
+    if (readableMap.get(row.lesson_id)) {
       (result[row.lesson_id] ??= []).push(row.frame_id);
     }
   }
   return result;
+}
+
+export async function userSupportResources(
+  user: User,
+  subjectId: string
+): Promise<SupportResource[]> {
+  const allowed = await userAccessibleSubjectIds(user);
+  if (allowed && !allowed.has(subjectId)) return [];
+
+  const raw = await query<SupportResource>(
+    'SELECT id, subject_id AS "subjectId", lesson_id AS "lessonId", type, title, description, url, path, mime, size, created_at AS "createdAt" FROM support_resources WHERE subject_id = $1 ORDER BY created_at DESC',
+    [subjectId]
+  );
+
+  const canReadAll = user.role === 'admin' || user.role === 'teacher';
+  if (canReadAll) return raw;
+
+  // Para estudiantes: si el grupo está expirado o inactivo, no tienen recursos
+  const memberGroup = await queryOne<{ group_id: string }>(
+    'SELECT group_id FROM group_members WHERE user_id = $1 AND subject_id = $2',
+    [user.id, subjectId]
+  );
+  if (memberGroup) {
+    const grp = await queryOne<{
+      start_date: string | null;
+      end_date: string | null;
+      is_active: boolean | null;
+    }>('SELECT start_date, end_date, is_active FROM subject_groups WHERE id = $1', [
+      memberGroup.group_id,
+    ]);
+    if (grp) {
+      if (grp.is_active === false) return [];
+      const now = Date.now();
+      if (
+        grp.start_date &&
+        !isNaN(new Date(grp.start_date).getTime()) &&
+        now < new Date(grp.start_date).getTime()
+      ) {
+        return [];
+      }
+      if (
+        grp.end_date &&
+        !isNaN(new Date(grp.end_date).getTime()) &&
+        now > new Date(grp.end_date).getTime()
+      ) {
+        return [];
+      }
+    }
+  }
+
+  // Filtrar recursos según candados de la lección
+  const accessible: SupportResource[] = [];
+  for (const r of raw) {
+    if (!r.lessonId) {
+      accessible.push(r);
+    } else if (await canReadLesson(user, r.lessonId)) {
+      accessible.push(r);
+    }
+  }
+  return accessible;
 }

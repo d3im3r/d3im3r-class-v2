@@ -27,14 +27,27 @@ export function getPgPool(): Pool {
     throw new Error('DATABASE_URL no está configurada en las variables de entorno.');
   }
 
-  const g = globalThis as unknown as { __pgPool?: Pool };
-  if (!g.__pgPool) {
+  const g = globalThis as unknown as { __pgPool?: Pool; __pgPoolUrl?: string };
+  const connStr = process.env.DATABASE_URL;
+  if (!g.__pgPool || g.__pgPoolUrl !== connStr) {
+    if (g.__pgPool) {
+      void g.__pgPool.end().catch(() => {});
+      schemaEnsuredPromise = null;
+    }
+    const isLocalDb =
+      connStr.includes('localhost') || connStr.includes('127.0.0.1') || connStr.includes('::1');
+
     g.__pgPool = new Pool({
-      connectionString: process.env.DATABASE_URL,
-      ssl: { rejectUnauthorized: false },
+      connectionString: connStr,
+      ssl: isLocalDb ? false : { rejectUnauthorized: false },
       max: 10,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000,
+    });
+    g.__pgPoolUrl = connStr;
+
+    g.__pgPool.on('error', (err) => {
+      console.error('[PostgreSQL Pool Error]:', err.message);
     });
   }
   globalPool = g.__pgPool;
@@ -148,11 +161,180 @@ export async function ensureDatabaseSchema(client?: PoolClient | Pool): Promise<
     schemaEnsuredPromise = (async () => {
       const executor = client ?? getPgPool();
       await executor.query(`
+        CREATE TABLE IF NOT EXISTS users (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          username TEXT UNIQUE NOT NULL,
+          password TEXT NOT NULL,
+          role TEXT NOT NULL CHECK(role IN ('admin','teacher','student'))
+        );
+
+        CREATE TABLE IF NOT EXISTS sessions (
+          token TEXT PRIMARY KEY,
+          user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+          expires BIGINT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS "user" (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          email TEXT UNIQUE NOT NULL,
+          "emailVerified" BOOLEAN NOT NULL DEFAULT true,
+          image TEXT,
+          "createdAt" TIMESTAMPTZ NOT NULL,
+          "updatedAt" TIMESTAMPTZ NOT NULL,
+          username TEXT UNIQUE,
+          "displayUsername" TEXT,
+          role TEXT NOT NULL DEFAULT 'student',
+          banned BOOLEAN DEFAULT false,
+          "banReason" TEXT,
+          "banExpires" TIMESTAMPTZ
+        );
+
+        CREATE TABLE IF NOT EXISTS "session" (
+          id TEXT PRIMARY KEY,
+          "expiresAt" TIMESTAMPTZ NOT NULL,
+          token TEXT UNIQUE NOT NULL,
+          "createdAt" TIMESTAMPTZ NOT NULL,
+          "updatedAt" TIMESTAMPTZ NOT NULL,
+          "ipAddress" TEXT,
+          "userAgent" TEXT,
+          "userId" TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+          "impersonatedBy" TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS account (
+          id TEXT PRIMARY KEY,
+          "accountId" TEXT NOT NULL,
+          "providerId" TEXT NOT NULL,
+          "userId" TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+          "accessToken" TEXT,
+          "refreshToken" TEXT,
+          "idToken" TEXT,
+          "accessTokenExpiresAt" TIMESTAMPTZ,
+          "refreshTokenExpiresAt" TIMESTAMPTZ,
+          scope TEXT,
+          password TEXT,
+          "createdAt" TIMESTAMPTZ NOT NULL,
+          "updatedAt" TIMESTAMPTZ NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS verification (
+          id TEXT PRIMARY KEY,
+          identifier TEXT NOT NULL,
+          value TEXT NOT NULL,
+          "expiresAt" TIMESTAMPTZ NOT NULL,
+          "createdAt" TIMESTAMPTZ,
+          "updatedAt" TIMESTAMPTZ
+        );
+
+        CREATE TABLE IF NOT EXISTS institutions (
+          id TEXT PRIMARY KEY,
+          data JSONB NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS subjects (
+          id TEXT PRIMARY KEY,
+          institution_id TEXT REFERENCES institutions(id) ON DELETE CASCADE,
+          data JSONB NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS lessons (
+          id TEXT PRIMARY KEY,
+          subject_id TEXT REFERENCES subjects(id) ON DELETE CASCADE,
+          status TEXT NOT NULL DEFAULT 'draft',
+          revision INTEGER NOT NULL DEFAULT 1,
+          reviewed INTEGER NOT NULL DEFAULT 0,
+          data JSONB NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS enrollments (
+          user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+          subject_id TEXT REFERENCES subjects(id) ON DELETE CASCADE,
+          PRIMARY KEY (user_id, subject_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS subject_invites (
+          token TEXT PRIMARY KEY,
+          subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+          topic_id TEXT,
+          group_id TEXT,
+          created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS subject_join_requests (
+          id TEXT PRIMARY KEY,
+          subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          topic_id TEXT,
+          group_id TEXT,
+          status TEXT NOT NULL DEFAULT 'pending',
+          created_at TEXT NOT NULL,
+          UNIQUE (subject_id, user_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS resources (
+          lesson_id TEXT REFERENCES lessons(id) ON DELETE CASCADE,
+          key TEXT,
+          name TEXT,
+          path TEXT NOT NULL,
+          mime TEXT NOT NULL,
+          PRIMARY KEY (lesson_id, key)
+        );
+
+        CREATE TABLE IF NOT EXISTS progress (
+          user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+          lesson_id TEXT REFERENCES lessons(id) ON DELETE CASCADE,
+          frame_id TEXT NOT NULL,
+          PRIMARY KEY (user_id, lesson_id, frame_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS login_attempts (
+          username TEXT PRIMARY KEY,
+          count INTEGER NOT NULL,
+          until BIGINT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS institution_logos (
+          id TEXT PRIMARY KEY REFERENCES institutions(id) ON DELETE CASCADE,
+          mime TEXT NOT NULL,
+          data TEXT NOT NULL,
+          path TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS metadata (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS subject_groups (
           id TEXT PRIMARY KEY,
           subject_id TEXT REFERENCES subjects(id) ON DELETE CASCADE,
           name TEXT NOT NULL,
+          code TEXT UNIQUE,
+          start_date TEXT,
+          end_date TEXT,
+          is_active BOOLEAN DEFAULT true,
           created_at BIGINT NOT NULL
+        );
+
+        ALTER TABLE subject_groups ADD COLUMN IF NOT EXISTS code TEXT UNIQUE;
+        ALTER TABLE subject_groups ADD COLUMN IF NOT EXISTS start_date TEXT;
+        ALTER TABLE subject_groups ADD COLUMN IF NOT EXISTS end_date TEXT;
+        ALTER TABLE subject_groups ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT true;
+
+        CREATE TABLE IF NOT EXISTS support_resources (
+          id TEXT PRIMARY KEY,
+          subject_id TEXT REFERENCES subjects(id) ON DELETE CASCADE,
+          lesson_id TEXT REFERENCES lessons(id) ON DELETE CASCADE,
+          type TEXT NOT NULL CHECK(type IN ('file', 'link')),
+          title TEXT NOT NULL,
+          description TEXT,
+          url TEXT,
+          path TEXT,
+          mime TEXT,
+          size BIGINT,
+          created_at TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS group_members (
@@ -196,10 +378,67 @@ export async function ensureDatabaseSchema(client?: PoolClient | Pool): Promise<
           banned_at TEXT NOT NULL,
           PRIMARY KEY (user_id, subject_id)
         );
+
+        CREATE TABLE IF NOT EXISTS system_settings (
+          id TEXT PRIMARY KEY DEFAULT 'default',
+          site_title TEXT NOT NULL DEFAULT 'Aula · d3im3r',
+          institution_tagline TEXT NOT NULL DEFAULT 'Un espacio interactivo para aprender',
+          default_palette TEXT NOT NULL DEFAULT 'default',
+          default_theme_mode TEXT NOT NULL DEFAULT 'system',
+          require_data_consent BOOLEAN NOT NULL DEFAULT false,
+          rate_limit_enabled BOOLEAN NOT NULL DEFAULT true,
+          rate_limit_user_per_min INTEGER NOT NULL DEFAULT 120,
+          rate_limit_auth_per_min INTEGER NOT NULL DEFAULT 10,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS user_profiles (
+          user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+          document_id TEXT,
+          phone TEXT,
+          data_consent BOOLEAN NOT NULL DEFAULT false,
+          data_consent_at TEXT,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS announcements (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          content TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'General',
+          subject_id TEXT REFERENCES subjects(id) ON DELETE CASCADE,
+          group_id TEXT REFERENCES subject_groups(id) ON DELETE CASCADE,
+          pinned BOOLEAN NOT NULL DEFAULT false,
+          author_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+          author_name TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_lessons_subject_id ON lessons(subject_id);
+        CREATE INDEX IF NOT EXISTS idx_enrollments_subject_id ON enrollments(subject_id);
+        CREATE INDEX IF NOT EXISTS idx_group_members_user_id ON group_members(user_id);
+        CREATE INDEX IF NOT EXISTS idx_progress_user_lesson ON progress(user_id, lesson_id);
+        CREATE INDEX IF NOT EXISTS idx_subjects_institution_id ON subjects(institution_id);
+        CREATE INDEX IF NOT EXISTS idx_group_lesson_releases_group_id ON group_lesson_releases(group_id);
+        CREATE INDEX IF NOT EXISTS idx_topic_enrollments_user_id ON topic_enrollments(user_id);
+        CREATE INDEX IF NOT EXISTS idx_announcements_subject_id ON announcements(subject_id);
+        CREATE INDEX IF NOT EXISTS idx_announcements_group_id ON announcements(group_id);
+        CREATE INDEX IF NOT EXISTS idx_announcements_pinned_created ON announcements(pinned DESC, created_at DESC);
       `);
-    })().catch((err) => {
+    })().catch((err: any) => {
       schemaEnsuredPromise = null;
-      console.error('[ensureDatabaseSchema Error]:', err);
+      if (
+        err?.code === 'ENETUNREACH' &&
+        process.env.DATABASE_URL?.includes('.supabase.co') &&
+        process.env.DATABASE_URL?.includes('db.')
+      ) {
+        console.error(
+          '[ensureDatabaseSchema Error]: Conexión directa a Supabase (db.*.supabase.co) requiere IPv6, pero tu red local no tiene ruta IPv6. Cambia DATABASE_URL en .env / .env.local a la URL IPv4 del Session o Transaction Pooler (aws-0-<region>.pooler.supabase.com).'
+        );
+      } else {
+        console.error('[ensureDatabaseSchema Error]:', err);
+      }
       throw err;
     });
   }

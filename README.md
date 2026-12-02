@@ -4,11 +4,11 @@
     <img src="public/brand/d3im3r/horizontal-light.svg" alt="d3im3r owl-chip signature" width="360" />
   </picture>
   <h1>d3im3r Class · Aula</h1>
-  <p>Plataforma académica interactiva para clases Beamer LaTeX, diagramas vectoriales TikZ y roles RBAC docente/estudiante.</p>
+  <p>Interactive academic platform for LaTeX Beamer lessons, hybrid TikZ vector diagrams, cohort management, and role-based classroom tools.</p>
   <p>Created by <a href="https://github.com/d3im3r">d3im3r</a></p>
   <p>
-    <a href="https://github.com/d3im3r/d3im3r-class"><img src="https://img.shields.io/badge/version-v0.1.0-facc15?style=flat" alt="Version 0.1.0" /></a>
-    <a href="https://github.com/d3im3r/d3im3r-class/actions/workflows/ci.yml"><img src="https://github.com/d3im3r/d3im3r-class/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/d3im3r/d3im3r-class"><img src="https://img.shields.io/badge/version-v0.0.1--beta-facc15?style=flat" alt="Version 0.0.1-beta" /></a>
+    <a href="https://github.com/d3im3r/d3im3r-class/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088ff?style=flat&amp;logo=githubactions&amp;logoColor=white" alt="CI" /></a>
     <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-22-5fa04e?style=flat&amp;logo=nodedotjs&amp;logoColor=white" alt="Node.js 22" /></a>
   </p>
   <p>
@@ -16,100 +16,103 @@
     <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-149eca?style=flat&amp;logo=react&amp;logoColor=white" alt="React 19" /></a>
     <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5-3178c6?style=flat&amp;logo=typescript&amp;logoColor=white" alt="TypeScript 5" /></a>
     <a href="https://tailwindcss.com/"><img src="https://img.shields.io/badge/Tailwind%20CSS-4-06b6d4?style=flat&amp;logo=tailwindcss&amp;logoColor=white" alt="Tailwind CSS 4" /></a>
-    <a href="https://ui.shadcn.com/"><img src="https://img.shields.io/badge/shadcn%2Fui-18181b?style=flat&amp;logo=shadcnui&amp;logoColor=white" alt="shadcn/ui" /></a>
+    <a href="https://ui.shadcn.com/"><img src="https://img.shields.io/badge/Radix%20%2F%20shadcn%2Fui-18181b?style=flat&amp;logo=shadcnui&amp;logoColor=white" alt="shadcn/ui" /></a>
   </p>
   <p>
     <a href="https://supabase.com/"><img src="https://img.shields.io/badge/PostgreSQL-Supabase-3ecf8e?style=flat&amp;logo=supabase&amp;logoColor=white" alt="PostgreSQL Supabase" /></a>
-    <a href="https://better-auth.com/"><img src="https://img.shields.io/badge/Better%20Auth-RBAC-000000?style=flat" alt="Better Auth RBAC" /></a>
+    <a href="https://better-auth.com/"><img src="https://img.shields.io/badge/Better%20Auth-RBAC%20%2B%20OAuth-000000?style=flat" alt="Better Auth RBAC" /></a>
     <a href="https://katex.org/"><img src="https://img.shields.io/badge/TikZ%20%26%20KaTeX-LaTeX-008080?style=flat&amp;logo=latex&amp;logoColor=white" alt="TikZ &amp; KaTeX" /></a>
     <a href="https://codemirror.net/"><img src="https://img.shields.io/badge/CodeMirror-6-d35400?style=flat" alt="CodeMirror 6" /></a>
   </p>
 </div>
 
-Convierte material docente escrito en LaTeX Beamer en un entorno de aprendizaje web interactivo. Ofrece lectura continua enriquecida con fórmulas matemáticas KaTeX ultrarrápidas, diapositivas a pantalla completa para clase en vivo, editor de código editable bajo demanda, compilación híbrida de diagramas TikZ y una suite completa de gestión académica basada en roles.
+> **Beta Release (`v0.0.1-beta`)**: First deployment-ready beta featuring multi-institution branding, Instructor Studio, cohort drip scheduling, classroom tools, course analytics, announcements, institutional settings, and PWA support.
 
-![Aula · Lectura Interactiva](docs/previews/reading.jpg)
+**d3im3r Class · Aula** transforms teaching material written in LaTeX Beamer into a modern, interactive web learning environment. It combines fast KaTeX math rendering, full-screen live slide presentations, hybrid TikZ vector compilation, an interactive classroom tools hub, and a complete multi-institution RBAC campus suite.
 
-## Características Principales
-
-### 📖 Doble Modo de Visualización Pedagógica
-- **Modo Lectura Continua:** Maquetación fluida y responsiva para móvil, tablet y escritorio. Incluye índice navegable de secciones, cálculo dinámico de altura para tablas y bloques, y tipografía optimizada para lectura técnica prolongada.
-- **Modo Presentación en Vivo:** Experiencia tipo diapositiva Beamer para proyector o pantalla completa. Admite atajos de teclado completos (`←` / `→`, `Espacio`, `AvPág` / `RePág`, `Inicio` / `Fin`, `Escape`) y selector de salto directo a cualquier diapositiva.
-- **Bloques Docentes Semánticos:** Diferenciación visual automática con paleta cromática propia para definición, teorema, resultado, ejemplo, práctica, advertencia, pregunta, idea y algoritmos estructurados.
-
-### 📐 Motor Híbrido de Compilación TikZ
-- **Renderizado Vectorial Nativo:** Pipeline de alta fidelidad basado en XeLaTeX, dvisvgm e Inkscape con cálculo milimétrico de *viewBox* y eliminación de fondos redundantes durante la importación de clases.
-- **Fallback Autónomo a WebAssembly:** En entornos sin compilador TeX en el sistema operativo (como GitHub Actions o servidores en la nube), utiliza automáticamente `node-tikzjax` para generar los diagramas SVG sin interrumpir el flujo de importación.
-- **Seguridad en Compilación:** Entorno aislado con lista blanca de comandos y entornos matemáticos/gráficos, prohibiendo expresamente comandos de riesgo (`\input`, `\openout`, `\write`, `^^`, etc.).
-- **Diagnóstico Automático:** Detección y reporte preventivo de errores sintácticos de TeX durante la subida de clases Beamer.
-
-### 💻 Editor y Herramientas de Código
-- **Desactivadas por defecto:** En todas las clases las herramientas interactivas inician deshabilitadas, permitiendo que el docente decida si habilitarlas selectivamente.
-- **Editor CodeMirror 6:** Integración ligera cargada bajo demanda para evitar sobrecarga en la carga inicial.
-- **Resaltado Shiki:** Resaltado de sintaxis enriquecido para Python, JavaScript, HTML, CSS y SQL.
-- **Entorno de Prueba:** Edición temporal en memoria para que los alumnos experimenten con fragmentos de código cuando el docente active las herramientas.
-
-### 🔐 Seguridad y Control de Acceso Granular (RBAC)
-- Autenticación robusta implementada con **Better Auth** sincronizada con la base de datos relacional.
-- **Principio de Mínimo Privilegio:** Los estudiantes únicamente tienen visibilidad sobre las asignaturas y grupos en los que están matriculados activamente, y sólo acceden a clases en estado publicado.
-- **Protección de Fuentes:** Los archivos fuente `.tex`, preámbulos y diagramas internos nunca son expuestos al perfil de estudiante; la descarga de materiales se valida en el servidor mediante `/api/materials/[lessonId]/[key]`.
-- Baneo, desbaneo y revocación de materias con efecto inmediato en tiempo de ejecución.
-- Rate limiting inteligente en rutas sensibles contra ataques de fuerza bruta.
-
-### 🏫 Suite de Gestión Docente y Campus
-- **Jerarquía Multinivel:** Organización estructurada por Instituciones ➔ Materias ➔ Temas / Grupos ➔ Clases.
-- **Matriculación por Enlaces (`/join/[token]`):** Generación de enlaces de invitación por materia para auto-inscripción de estudiantes, con panel de moderación y aprobación de solicitudes.
-- **Importación y Exportación Masiva en Excel (`.xlsx`):** Procesamiento de planillas de alumnos con detección inteligente de encabezados institucionales (`Aprendiz`, `Cédula`, `Documento`), preservación rigurosa de ceros iniciales en identificaciones y exportación del padrón estudiantil.
-- **Flujo Editorial Completo:** Estados de clase Borrador ➔ Revisión ➔ Publicado, reordenamiento interactivo de clases y publicación programada por fecha (`publishAt`).
-
-### 🎨 Personalización y Temas
-- Paleta de color claro y oscuro con soporte para preferencia del sistema o selección manual persistente en `localStorage`.
-- Script preventivo integrado en el encabezado HTML para garantizar renderizado sin parpadeos (*zero-flash*).
-- Identidad visual oficial de **d3im3r** respetando proporciones vectoriales y compatibilidad multi-tema.
+![Aula · Interactive Reading](docs/previews/reading.jpg)
 
 ---
 
-## Galería Visual
+## Key Features
 
-| Lectura Interactiva | Panel Docente |
-|:---:|:---:|
-| ![Lectura](docs/previews/reading.jpg) | ![Panel Docente](docs/previews/docente.jpg) |
+### Dual Pedagogical Reader
+- **Continuous Reading Mode:** Responsive reading layout for mobile, tablet, and desktop with navigable section index, dynamic pagination for tables and blocks, progress tracking per block, and comfortable technical typography.
+- **Live Presentation Mode:** Full-screen Beamer-style slide deck with keyboard navigation (`←` / `→`, `Space`, `PageUp` / `PageDown`, `Home` / `End`, `Escape`), direct slide jump selector, and auditorium scaling.
+- **Semantic Teaching Blocks:** Distinct styling for definitions, key ideas, theorems, results, examples, practice activities, warnings, comparisons, guiding questions, and structured pseudocode (`algorithm` / `algorithmic`).
 
-| Modo Presentación Beamer | Catálogo del Alumno |
-|:---:|:---:|
-| ![Presentación](docs/previews/presentation.jpg) | ![Catálogo Alumno](docs/previews/alumno.jpg) |
+### Hybrid TikZ Compilation Engine
+- **Native Vector Pipeline:** High-fidelity compilation using XeLaTeX, `dvisvgm`, and Inkscape with accurate `viewBox` cropping during lesson import.
+- **Autonomous WebAssembly Fallback:** Automatically falls back to `node-tikzjax` in environments without a system TeX installation (such as Vercel, Docker slim images, or GitHub Actions).
+- **Sandboxed Compilation & Diagnostics:** Allow-listed LaTeX environments that explicitly block unsafe TeX primitives (`\input`, `\openout`, `\write`, `^^`, etc.), accompanied by syntax diagnostics during upload.
 
-| Importación Masiva Excel | Modo Oscuro |
-|:---:|:---:|
-| ![Excel Import](docs/previews/excel-import.jpg) | ![Modo Oscuro](docs/previews/dark-mode.jpg) |
+### Interactive Classroom Tools Hub
+- **On-Demand Code Sandbox (CodeMirror 6 + Shiki):** Lightweight code editor loaded lazily with syntax highlighting for Python, JavaScript, HTML, CSS, and SQL. Disabled per lesson by default so instructors choose when to enable hands-on experimentation.
+- **Classroom Roulette:** Random student picker synced with real active roster members by subject and cohort (excluding banned students and instructors), or manual lists.
+- **Balanced Group Generator:** Splits students into balanced teams by group count or maximum team size, supports drag/move adjustments, and exports team lists.
+
+### Multi-Institution Campus & Cohort Management
+- **Multi-Level Hierarchy:** Structured across **Institutions → Subjects → Topics & Cohorts/Groups → Lessons**.
+- **Rich Visual Branding:**
+  - **12 institutional visual color identifiers** and integrated **logo upload with live preview** during creation and editing (supports PNG, JPG, WebP, and sanitized SVG with sandboxed CSP headers).
+  - **14 subject visual areas** (Web Development, Robotics, AI & Data, Databases, Networks & Security, Electronics, Math, Physics, Science, Design, Business, Languages, Humanities, Health) with custom icons and themed catalog artwork.
+- **Independent Cohorts & Drip Scheduling:** Reuse the same subject curriculum across multiple cohorts/groups with independent release schedules (`publishAt` / group lesson releases) and per-cohort enrollment codes or `/join/[token]` links.
+- **Scalable Student Directory:** Filter students by institution, subject, cohort/group, or accent-insensitive search; organize into collapsible sections by subject or cohort with per-section bulk selection and automatic pagination (20 students/page).
+- **Bulk Excel (`.xlsx`) Import & Export:** Smart header detection (`Aprendiz`, `Cédula`, `Documento`), strict preservation of leading zeros in IDs, row-level validation preview, and roster exports.
+
+### Instructor Studio, Analytics & Governance
+- **Instructor Studio (`/instructor`):** Unified curriculum tree, cohort scheduler, and downloadable support resources (files and external links).
+- **Course Analytics:** Real-time completion metrics, student levels, and progress breakdown excluding banned accounts.
+- **Scoped Announcements:** Institutional, subject-level, and cohort-level notices enforced by RBAC.
+- **Institutional Settings & Onboarding:** Configurable platform parameters (including live rate-limiter sync) and optional profile completion / data-consent verification.
+- **PWA & Theme Engine:** Installable web app with Service Worker, offline connectivity indicator, multiple color palettes, light/dark mode, and zero-flash boot script via `next/script`.
+
+### Security & Granular RBAC
+- **Better Auth (`v1.7`):** Email/password authentication and optional Google OAuth with dynamic multi-host `baseURL` validation (`localhost`, `127.0.0.1`, Vercel previews, custom production domains).
+- **Principle of Least Privilege:** Students only view enrolled subjects, active cohorts, and published lessons.
+- **Source Protection:** Original `.tex` files, preambles, and internal assets are never exposed to student accounts; resource downloads are authorized server-side via `/api/materials/[lessonId]/[key]`.
+- **Classroom-Aware Rate Limiting:** Perimeter middleware (`src/proxy.ts`) and `Account + IP` rate limiting prevent brute-force attacks without locking out classrooms sharing a single institutional NAT IP.
 
 ---
 
-## Roles y Matriz de Permisos
+## Visual Gallery
 
-Las acciones y descargas de recursos se validan estrictamente en el backend. Cambiar la interfaz o los encabezados del cliente no concede accesos no autorizados.
+| Interactive Reading | Instructor & Admin Panel |
+|:---:|:---:|
+| ![Reading](docs/previews/reading.jpg) | ![Admin Panel](docs/previews/docente.jpg) |
 
-| Capacidad | Administrador / Docente | Alumno Asignado | Alumno No Asignado / Público |
-|:---|:---:|:---:|:---:|
-| Ver catálogo y materias asignadas | ✅ | ✅ | ❌ |
-| Lectura de clases publicadas | ✅ | ✅ | ❌ |
-| Modo presentación y pantalla completa | ✅ | ✅ | ❌ |
-| Edición interactiva de ejemplos de código | ✅ | ✅ | ❌ |
-| Visualización de borradores y revisión previa | ✅ | ❌ | ❌ |
-| Descarga de materiales complementarios y PDF | ✅ | ✅ | ❌ |
-| Descarga de código fuente `.tex` original | ✅ | ❌ | ❌ |
-| Creación y edición de materias, temas y clases | ✅ | ❌ | ❌ |
-| Importación masiva de alumnos (Excel) | ✅ | ❌ | ❌ |
-| Generación de enlaces de invitación `/join` | ✅ | ❌ | ❌ |
-| Gestión de instituciones y logos | ✅ | ❌ | ❌ |
+| Live Beamer Presentation | Student Catalog |
+|:---:|:---:|
+| ![Presentation](docs/previews/presentation.jpg) | ![Student Catalog](docs/previews/alumno.jpg) |
+
+| Bulk Excel Student Import | Dark Mode |
+|:---:|:---:|
+| ![Excel Import](docs/previews/excel-import.jpg) | ![Dark Mode](docs/previews/dark-mode.jpg) |
 
 ---
 
-## Puesta en Marcha Local
+## Role & Permission Matrix
 
-Requiere **Node.js 22** y **npm**.
+All actions and file downloads are enforced strictly on the server. Client-side modifications cannot grant unauthorized access.
 
-### 1. Clonar e instalar dependencias
+| Capability | Super Admin | Instructor | Enrolled Student | Unassigned / Public |
+|:---|:---:|:---:|:---:|:---:|
+| View assigned catalog & published lessons | ✅ | ✅ | ✅ | ❌ |
+| Live presentation mode & code sandbox | ✅ | ✅ | ✅ | ❌ |
+| Download support materials & PDFs | ✅ | ✅ | ✅ | ❌ |
+| View drafts, review queue & `.tex` source files | ✅ | ✅ (assigned) | ❌ | ❌ |
+| Create/edit subjects, topics, cohorts & lessons | ✅ | ✅ (assigned) | ❌ | ❌ |
+| Bulk Excel student import & `/join` invite links | ✅ | ✅ (assigned) | ❌ | ❌ |
+| Announcements, classroom tools & course analytics | ✅ | ✅ (assigned) | Read-only (announcements) | ❌ |
+| Manage institutions, logos, instructors & system settings | ✅ | ❌ | ❌ | ❌ |
+
+---
+
+## Local Development Setup
+
+Requires **Node.js 22+** and **npm**.
+
+### 1. Clone and install dependencies
 
 ```bash
 git clone https://github.com/d3im3r/d3im3r-class.git
@@ -117,86 +120,137 @@ cd d3im3r-class
 npm ci
 ```
 
-### 2. Configurar variables de entorno
+### 2. Configure environment variables
 
-Crea un archivo `.env.local` en la raíz del proyecto:
+Copy `.env.example` to `.env.local` and fill in your credentials:
 
-```env
-# Conexión PostgreSQL / Supabase
-DATABASE_URL=postgres://usuario:password@localhost:5432/aula
-
-# Secreto para sesiones Better Auth
-BETTER_AUTH_SECRET=tu-secreto-aleatorio-de-al-menos-32-caracteres
-BETTER_AUTH_URL=http://localhost:3101
+```bash
+cp .env.example .env.local
 ```
 
-### 3. Iniciar el servidor de desarrollo
+```env
+# PostgreSQL / Supabase (use the IPv4 Session or Transaction Pooler if your network lacks IPv6)
+DATABASE_URL="postgresql://postgres.[PROJECT_REF]:[PASSWORD]@aws-0-[REGION].pooler.supabase.com:5432/postgres?sslmode=require"
+
+# Better Auth
+BETTER_AUTH_SECRET="replace-with-a-random-32-char-secret"
+BETTER_AUTH_URL="http://localhost:3102"
+NEXT_PUBLIC_APP_URL="http://localhost:3102"
+
+# Optional: Supabase Storage (for logos, lesson materials, and support files; falls back to DB if omitted)
+SUPABASE_URL="https://[PROJECT_REF].supabase.co"
+SUPABASE_ANON_KEY="your-anon-key"
+SUPABASE_SERVICE_ROLE_KEY="your-service-role-key"
+
+# Optional: Google OAuth
+GOOGLE_CLIENT_ID="your-client-id.apps.googleusercontent.com"
+GOOGLE_CLIENT_SECRET="your-client-secret"
+```
+
+> **Supabase Networking Tip:** Direct Supabase connections (`db.<ref>.supabase.co`) require IPv6. On IPv4-only networks or standard cloud hosts, always use the **Session Pooler** (`port 5432`) or **Transaction Pooler** (`port 6543`) URL (`*.pooler.supabase.com`).
+
+### 3. Start the development server
 
 ```bash
 npm run dev
 ```
 
-Abre en tu navegador [http://127.0.0.1:3101](http://127.0.0.1:3101).
+Open [http://127.0.0.1:3102](http://127.0.0.1:3102) (or [http://localhost:3102](http://localhost:3102)). On first boot with an empty database, the app automatically initializes its base schema and guides you through creating the initial Super Admin account.
 
 ---
 
-## Flujo de Compilación y Calidad (CI)
+## Production Deployment (`v0.0.1-beta`)
 
-El proyecto cuenta con un pipeline de integración continua en GitHub Actions configurado en `.github/workflows/ci.yml`:
+### 1. Database & Supabase Setup
+1. Provision a PostgreSQL database (Supabase recommended) and copy its **Session/Transaction Pooler** `DATABASE_URL`.
+2. The application auto-creates base tables on first query, and you should apply the SQL migration files in `supabase/migrations/` for production indexes and Phase 3 institutional tables:
+   - [`supabase/migrations/20261126_production_indexes.sql`](supabase/migrations/20261126_production_indexes.sql)
+   - [`supabase/migrations/20261201_phase3_institutional.sql`](supabase/migrations/20261201_phase3_institutional.sql)
+3. *(Optional)* Create Supabase Storage buckets (`logos`, `materials`) and provide `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` for object storage.
+
+### 2. Required Production Environment Variables
+- `DATABASE_URL`: PostgreSQL / Supabase Pooler connection string with SSL enabled.
+- `BETTER_AUTH_SECRET`: Strong random secret (`openssl rand -base64 32`). Required in production.
+- `BETTER_AUTH_URL` and `NEXT_PUBLIC_APP_URL`: Canonical HTTPS origin (e.g., `https://aula.yourdomain.com`).
+- `GOOGLE_CLIENT_ID` & `GOOGLE_CLIENT_SECRET` *(optional)*: Register `https://aula.yourdomain.com/api/auth/callback/google` as an Authorized Redirect URI in Google Cloud Console.
+
+### 3. Deploy to Vercel or Node.js PaaS (Railway / Render / Coolify / VPS)
+- **Vercel:** Import the repository, set the environment variables above, and deploy. Build command: `npm run build`.
+- **Node.js / Container / VPS:**
+  ```bash
+  npm ci
+  npm run build
+  PORT=3102 npm start
+  ```
+- **Health Check:** Verify live app and database connectivity via `GET /api/health` (returns HTTP `200` with `{ "status": "ok", "version": "0.0.1-beta", "database": "connected" }`).
+
+---
+
+## Quality Pipeline & Automated Tests (CI)
+
+Continuous integration runs on GitHub Actions (`.github/workflows/ci.yml`):
 
 ```bash
-# 1. Comprobación de formato con Prettier
+# 1. Check formatting with Prettier
 npm run format:check
 
-# 2. Comprobación de tipos con TypeScript estricto
+# 2. Run strict TypeScript typechecking
 npm run typecheck
 
-# 3. Suite de tests unitarios y de permisos RBAC
+# 3. Run the automated test suite
 npm test
 
-# 4. Compilación de producción con Webpack
+# 4. Run the production build
 npm run build
 ```
 
-La suite de pruebas ejecuta **55 tests automatizados** cubriendo:
-- Control de acceso RBAC y principio de mínimo privilegio.
-- Creación de cuentas iniciales y sesiones criptográficas.
-- Parser sintáctico de Beamer LaTeX y resolución de bloques matemáticos.
-- Respaldo autónomo del compilador TikZ sin herramientas externas de sistema.
-- Procesamiento de planillas Excel con encabezados heterogéneos y ceros iniciales.
-- Ciclo de vida y cascadas de eliminación en instituciones, materias y clases.
+The test suite runs **76 automated unit and integration tests** covering:
+- RBAC enforcement, least-privilege access, and operational roles (Admin / Instructor / Student).
+- Initial admin setup, Better Auth sessions, and `Account + IP` rate limiting.
+- LaTeX Beamer parser, math blocks, structured algorithms, and TikZ fallback compilation.
+- Cohort drip scheduling, enrollment codes, and support resources.
+- Institutional settings, onboarding consent flow, scoped announcements, and real course analytics.
+- Excel student import edge cases (leading zeros, heterogeneous headers, duplicate detection).
+- Institution visual identifiers (12 colors), subject visual areas (14 areas), student filtering/grouping/pagination, classroom tools, and timezone-safe date utilities.
 
 ---
 
-## Arquitectura Feature-First
-
-El código se organiza siguiendo el patrón modular *Feature-First*:
+## Feature-First Architecture
 
 ```text
 src/
-├── app/                  # Next.js App Router (páginas, layouts, endpoints /api)
-│   ├── api/              # Endpoints REST protegidos (admin, auth, catalog, progress, tools)
-│   └── join/[token]/     # Ruta de auto-inscripción de alumnos
+├── proxy.ts                # Next.js 16 edge/perimeter proxy (session fast-path & rate limiting)
+├── app/                    # Next.js App Router (pages, layouts, error boundary, API routes)
+│   ├── api/                # REST endpoints (admin, analytics, announcements, auth, catalog,
+│   │                       #   health, instructor, invite, logos, materials, profile, progress,
+│   │                       #   settings, support-resources)
+│   ├── instructor/         # Instructor Studio workspace
+│   └── join/[token]/       # Self-enrollment invite route
 ├── features/
-│   ├── administration/   # Panel docente, importación de clases, planillas Excel y base de datos
-│   ├── auth/             # Better Auth, RBAC, gestión de roles, sesiones y contraseñas
-│   ├── catalog/          # Modelos de instituciones, asignaturas y enlaces de invitación
-│   ├── latex-import/     # Analizador léxico y sintáctico de documentos Beamer (.tex)
-│   ├── learning/         # Seguimiento de progreso y restricciones de acceso para el estudiante
-│   ├── reader/           # Lector continuo, presentación de diapositivas, KaTeX y TikZ
-│   ├── theme/            # Proveedor de temas, selector claro/oscuro y firma d3im3r
-│   └── tools/            # Entornos interactivos de código (Python/JS) y editor CodeMirror
-├── components/           # Componentes UI reutilizables (botones, modales, toasts)
-├── shared/               # Contextos compartidos y utilidades generales
-└── lib/                  # Utilidades auxiliares, efectos visuales y limitador de peticiones
+│   ├── administration/     # Admin panel, student filters/roster, DB schema, Excel import/export
+│   ├── analytics/          # Course progress & engagement analytics
+│   ├── announcements/      # Institutional, subject, and cohort announcements
+│   ├── auth/               # Better Auth config, RBAC permissions, login, profile onboarding
+│   ├── catalog/            # Campus workspace, institution branding, 14 subject visual areas
+│   ├── cohorts/            # Cohort scheduling & drip release tests/logic
+│   ├── instructor/         # Instructor Studio UI (curriculum tree, scheduler, support resources)
+│   ├── latex-import/       # Beamer (.tex) lexical & syntactic parser
+│   ├── learning/           # Student progress tracking & access rules
+│   ├── reader/             # Continuous reader, slide deck, KaTeX, TikZ, Shiki code blocks
+│   ├── settings/           # System settings panel & persistence
+│   ├── theme/              # Theme provider, palette switcher, zero-flash script, d3im3r brand
+│   └── tools/              # Classroom Tools Hub (CodeMirror sandbox, Roulette, Group Generator)
+├── components/ui/          # Reusable Radix / shadcn/ui primitives & widgets
+├── shared/                 # Shared layouts, PWA registration, network status, role help
+└── lib/                    # Rate limiter, date utils, refresh bus, confetti, class utilities
 ```
 
 ---
 
-## Autor
+## Author
 
 **Deimer Miranda Montoya** · [@d3im3r](https://github.com/d3im3r)
 
-## Marca y Licencia
+## Brand & License
 
-El emblema vectorial oficial **d3im3r owl-chip** (`{o⌄o}`) se encuentra disponible en `public/brand/d3im3r/` en variantes claro y oscuro. Conserva sus proporciones y directrices de diseño descritas en [BRAND.md](public/brand/d3im3r/BRAND.md) y se distribuye bajo [su propia licencia permisiva](public/brand/d3im3r/LICENSE).
+The official **d3im3r owl-chip** (`{o⌄o}`) vector emblem is available in `public/brand/d3im3r/` in light and dark variants. Please preserve its proportions and usage guidelines documented in [BRAND.md](public/brand/d3im3r/BRAND.md); it is distributed under [its permissive brand license](public/brand/d3im3r/LICENSE).

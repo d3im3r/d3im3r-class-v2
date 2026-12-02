@@ -31,19 +31,41 @@ export async function POST(request: Request) {
 
     const file = form.get('logo');
     if (!(file instanceof File) || file.size > 2 * 1024 * 1024)
-      throw new AppError('Selecciona un logo PNG, JPG o WebP de hasta 2 MB.');
+      throw new AppError('Selecciona un logo PNG, JPG, WebP o SVG de hasta 2 MB.');
 
     const bytes = Buffer.from(await file.arrayBuffer());
+    const textPreview = bytes.subarray(0, 512).toString('utf8').trimStart();
+    const looksLikeSvg =
+      (textPreview.startsWith('<svg') ||
+        (textPreview.startsWith('<?xml') && textPreview.includes('<svg'))) &&
+      bytes.toString('utf8').includes('</svg>');
+
+    if (looksLikeSvg) {
+      const svgText = bytes.toString('utf8');
+      if (/<script[\s>]|on[a-z]+\s*=|javascript:/i.test(svgText)) {
+        throw new AppError('El archivo SVG contiene scripts o eventos no permitidos.', 400);
+      }
+    }
+
     const mime = bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
       ? 'image/png'
       : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
         ? 'image/jpeg'
         : bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP'
           ? 'image/webp'
-          : null;
-    if (!mime) throw new AppError('El archivo no es una imagen PNG, JPG o WebP válida.');
+          : looksLikeSvg
+            ? 'image/svg+xml'
+            : null;
+    if (!mime) throw new AppError('El archivo no es una imagen PNG, JPG, WebP o SVG válida.');
 
-    const ext = mime === 'image/png' ? '.png' : mime === 'image/webp' ? '.webp' : '.jpg';
+    const ext =
+      mime === 'image/png'
+        ? '.png'
+        : mime === 'image/webp'
+          ? '.webp'
+          : mime === 'image/svg+xml'
+            ? '.svg'
+            : '.jpg';
     const version = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
     const storagePath = `${id}-${version}${ext}`;
 

@@ -99,7 +99,43 @@ test('interpreta entornos algorithm y algorithmic como callout estructurado', ()
 \end{algorithm}\end{frame}`);
   assert.equal(result.frames[0].blocks[0].type, 'callout');
   assert.equal(result.frames[0].blocks[0].title, 'Algoritmo: Actualización PI');
+  assert.equal(result.frames[0].blocks[0].variant, 'Algorithm');
   const list = result.frames[0].blocks[0].children?.[0];
   assert.equal(list?.type, 'list');
   assert.equal(list?.items?.length, 2);
+});
+
+test('interpreta pseudocódigo estructurado algorithmic con control de flujo', () => {
+  const result = parseLatex(String.raw`\begin{frame}{Búsqueda}
+\begin{algorithm}[H]
+\caption{Algoritmo de Control}
+\begin{algorithmic}[1]
+\Require Meta $(x, y)$
+\While{active} \Comment{Bucle principal}
+  \If{$x > 0$}
+    \State $x \gets x - 1$
+  \Else
+    \State \Return $x$
+  \EndIf
+\EndWhile
+\end{algorithmic}
+\end{algorithm}
+\end{frame}`);
+  const block = result.frames[0].blocks[0];
+  assert.equal(block.type, 'callout');
+  assert.equal(block.variant, 'Algorithm');
+  assert.equal(block.title, 'Algoritmo: Algoritmo de Control');
+  const list = block.children?.[0];
+  assert.equal(list?.type, 'list');
+  assert.equal(list?.variant, 'enumerate');
+  assert.ok(list?.items && list.items.length >= 7);
+  const itemsText = list!.items!.map((it) => it[0].content);
+  assert.ok(itemsText[0].includes('Requiere:'));
+  assert.ok(itemsText[1].includes('mientras'));
+  assert.ok(itemsText[1].includes('// Bucle principal'));
+  assert.ok(itemsText[2].includes('si'));
+  assert.ok(itemsText[4].includes('si no'));
+  assert.ok(itemsText[5].includes('retornar'));
+  assert.ok(itemsText[6].includes('fin si'));
+  assert.ok(itemsText[7].includes('fin mientras'));
 });

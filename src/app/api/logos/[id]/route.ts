@@ -59,7 +59,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const url = new URL(request.url);
     const hasVersion = url.searchParams.has('v');
 
-    const headers = {
+    const headers: Record<string, string> = {
       'Content-Type': mime,
       'Cache-Control': hasVersion
         ? 'public, max-age=31536000, immutable'
@@ -67,6 +67,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       ETag: etag,
       'X-Content-Type-Options': 'nosniff',
     };
+    if (mime === 'image/svg+xml') {
+      headers['Content-Security-Policy'] = "default-src 'none'; sandbox";
+    }
 
     if (request.headers.get('if-none-match') === etag) {
       return new Response(null, { status: 304, headers });

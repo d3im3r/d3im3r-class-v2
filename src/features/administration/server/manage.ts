@@ -18,6 +18,8 @@ import type {
   SubjectGroup,
   GroupLessonRelease,
 } from '@/features/catalog/model/types';
+import { normalizeInstitutionColor } from '@/features/catalog/model/institution-colors';
+import { normalizeSubjectArea } from '@/features/catalog/model/subject-areas';
 import type { User } from '@/features/auth/types';
 
 const object = (row: { data?: unknown } | null | undefined): any => {
@@ -55,14 +57,37 @@ export async function snapshot(actor?: User) {
 
   const subjectIdSet = new Set(subjects.map((s) => s.id));
 
-  const rawLessons = await query<{
+  let rawLessons: {
     id: string;
     subject_id: string;
     status: string;
     revision: number;
     reviewed: number;
     data: unknown;
-  }>('SELECT id, subject_id, status, revision, reviewed, data FROM lessons');
+  }[] = [];
+
+  if (isUnrestricted) {
+    rawLessons = await query<{
+      id: string;
+      subject_id: string;
+      status: string;
+      revision: number;
+      reviewed: number;
+      data: unknown;
+    }>('SELECT id, subject_id, status, revision, reviewed, data FROM lessons');
+  } else if (subjectIdSet.size > 0) {
+    rawLessons = await query<{
+      id: string;
+      subject_id: string;
+      status: string;
+      revision: number;
+      reviewed: number;
+      data: unknown;
+    }>(
+      'SELECT id, subject_id, status, revision, reviewed, data FROM lessons WHERE subject_id = ANY($1)',
+      [Array.from(subjectIdSet)]
+    );
+  }
 
   let lessons = rawLessons.map((r) => {
     const l = object(r) as Lesson;
@@ -300,7 +325,7 @@ export async function manage(input: Record<string, unknown>, actor?: User) {
         name: text(input.name, 'Institución', 150),
         shortName: text(input.shortName, 'Nombre corto', 35),
         city: text(input.city, 'Ciudad', 100),
-        color: input.color === 'green' ? 'green' : 'blue',
+        color: normalizeInstitutionColor(input.color),
         logo: existingObj?.logo,
       };
       await execute(
@@ -420,7 +445,7 @@ export async function manage(input: Record<string, unknown>, actor?: User) {
         name: text(input.name, 'Materia', 120),
         code: text(input.code, 'Código', 40),
         description,
-        icon: input.icon === 'robot' ? 'robot' : 'code',
+        icon: normalizeSubjectArea(input.icon),
         topics: existing?.topics ?? [],
       };
       if (existing && existing.institutionId !== institutionId)
@@ -990,19 +1015,99 @@ export async function manage(input: Record<string, unknown>, actor?: User) {
     case 'createGroup': {
       const subjectId = text(input.subjectId, 'Materia');
       const name = text(input.name, 'Nombre del grupo');
+      const code = input.code ? String(input.code).trim().toUpperCase() : null;
+      const startDate = input.startDate ? String(input.startDate) : null;
+      const endDate = input.endDate ? String(input.endDate) : null;
       await subject(subjectId);
       if (actor && actor.role === 'teacher') {
         const allowedSubs = await userAccessibleSubjectIds(actor);
         if (!allowedSubs || !allowedSubs.has(subjectId))
           throw new AppError('No tienes permiso para crear grupos en esta materia.', 403);
       }
+      if (code) {
+        const existing = await queryOne('SELECT id FROM subject_groups WHERE code = $1', [code]);
+        if (existing)
+          throw new AppError('El código de inscripción ya está en uso por otro grupo.', 400);
+      }
       const id = randomUUID();
       const now = Date.now();
       await execute(
-        'INSERT INTO subject_groups(id, subject_id, name, created_at) VALUES ($1, $2, $3, $4)',
-        [id, subjectId, name, now]
+        'INSERT INTO subject_groups(id, subject_id, name, code, start_date, end_date, is_active, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+        [id, subjectId, name, code, startDate, endDate, true, now]
       );
-      return { ok: true, id, name };
+      return { ok: true, id, name, code, startDate, endDate };
+    }
+    case 'updateGroup': {
+      const groupId = text(input.groupId, 'Grupo');
+      const grp = await queryOne<{ id: string; subject_id: string }>(
+        'SELECT id, subject_id FROM subject_groups WHERE id = $1',
+        [groupId]
+      );
+      if (!grp) throw new AppError('Grupo no encontrado.', 404);
+      if (actor && actor.role === 'teacher') {
+        const allowedSubs = await userAccessibleSubjectIds(actor);
+        if (!allowedSubs || !allowedSubs.has(grp.subject_id))
+          throw new AppError('No tienes permiso para modificar este grupo.', 403);
+      }
+      const name = input.name !== undefined ? text(input.name, 'Nombre del grupo') : undefined;
+      const code =
+        input.code !== undefined
+          ? input.code
+            ? String(input.code).trim().toUpperCase()
+            : null
+          : undefined;
+      const startDate =
+        input.startDate !== undefined
+          ? input.startDate
+            ? String(input.startDate)
+            : null
+          : undefined;
+      const endDate =
+        input.endDate !== undefined ? (input.endDate ? String(input.endDate) : null) : undefined;
+      const isActive = input.isActive !== undefined ? Boolean(input.isActive) : undefined;
+
+      if (code) {
+        const existing = await queryOne<{ id: string }>(
+          'SELECT id FROM subject_groups WHERE code = $1',
+          [code]
+        );
+        if (existing && existing.id !== groupId) {
+          throw new AppError('El código de inscripción ya está en uso por otro grupo.', 400);
+        }
+      }
+
+      const updates: string[] = [];
+      const params: any[] = [];
+      let pIdx = 1;
+      if (name !== undefined) {
+        updates.push(`name = $${pIdx++}`);
+        params.push(name);
+      }
+      if (code !== undefined) {
+        updates.push(`code = $${pIdx++}`);
+        params.push(code);
+      }
+      if (startDate !== undefined) {
+        updates.push(`start_date = $${pIdx++}`);
+        params.push(startDate);
+      }
+      if (endDate !== undefined) {
+        updates.push(`end_date = $${pIdx++}`);
+        params.push(endDate);
+      }
+      if (isActive !== undefined) {
+        updates.push(`is_active = $${pIdx++}`);
+        params.push(isActive);
+      }
+
+      if (updates.length > 0) {
+        params.push(groupId);
+        await execute(
+          `UPDATE subject_groups SET ${updates.join(', ')} WHERE id = $${pIdx}`,
+          params
+        );
+      }
+      return { ok: true, groupId };
     }
     case 'renameGroup': {
       const groupId = text(input.groupId, 'Grupo');
@@ -1104,6 +1209,154 @@ export async function manage(input: Record<string, unknown>, actor?: User) {
           [groupId, lessonId, status, publishAt]
         );
       }
+      break;
+    }
+    case 'generateGroupDripSchedule': {
+      const groupId = text(input.groupId, 'Grupo');
+      const grp = await queryOne<{ id: string; subject_id: string }>(
+        'SELECT id, subject_id FROM subject_groups WHERE id = $1',
+        [groupId]
+      );
+      if (!grp) throw new AppError('Grupo no encontrado.', 404);
+      if (actor && actor.role === 'teacher') {
+        const allowedSubs = await userAccessibleSubjectIds(actor);
+        if (!allowedSubs || !allowedSubs.has(grp.subject_id))
+          throw new AppError('No tienes permiso para programar clases en este grupo.', 403);
+      }
+
+      const startDateStr = text(input.startDate, 'Fecha de inicio');
+      const daysOfWeek =
+        Array.isArray(input.daysOfWeek) && input.daysOfWeek.length > 0
+          ? (input.daysOfWeek as number[])
+          : [1]; // Por defecto lunes
+      const timeStr = input.timeOfDay ? String(input.timeOfDay) : '08:00';
+      const [hours, minutes] = timeStr.split(':').map((n) => parseInt(n, 10) || 0);
+
+      // Obtener clases de la materia
+      const rawLessons = await query<{ id: string; data: unknown }>(
+        'SELECT id, data FROM lessons WHERE subject_id = $1',
+        [grp.subject_id]
+      );
+      const parsedLessons = rawLessons.map((r) => object(r) as Lesson);
+      parsedLessons.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+
+      // Iniciar cursor en la fecha dada
+      const cursor = new Date(startDateStr);
+      cursor.setHours(hours, minutes, 0, 0);
+
+      const releases: Array<{ lessonId: string; publishAt: string }> = [];
+      for (const lesson of parsedLessons) {
+        while (!daysOfWeek.includes(cursor.getDay())) {
+          cursor.setDate(cursor.getDate() + 1);
+        }
+        const publishAtIso = cursor.toISOString();
+        releases.push({ lessonId: lesson.id, publishAt: publishAtIso });
+
+        await execute(
+          `INSERT INTO group_lesson_releases(group_id, lesson_id, status, publish_at)
+           VALUES ($1, $2, 'published', $3)
+           ON CONFLICT(group_id, lesson_id) DO UPDATE SET
+             status = 'published',
+             publish_at = EXCLUDED.publish_at`,
+          [groupId, lesson.id, publishAtIso]
+        );
+
+        cursor.setDate(cursor.getDate() + 1);
+      }
+      return { ok: true, releases };
+    }
+    case 'saveSupportResource': {
+      const id = input.id ? String(input.id) : randomUUID();
+      const subjectId = text(input.subjectId, 'Materia');
+      const lessonId = input.lessonId ? String(input.lessonId) : null;
+      const type = input.type === 'link' ? 'link' : 'file';
+      const title = text(input.title, 'Título del recurso');
+      const description = input.description ? String(input.description) : null;
+      const url = input.url ? String(input.url) : null;
+      const path = input.path ? String(input.path) : null;
+      const mime = input.mime ? String(input.mime) : null;
+      const size = typeof input.size === 'number' ? input.size : null;
+
+      await subject(subjectId);
+      if (actor && actor.role === 'teacher') {
+        const allowedSubs = await userAccessibleSubjectIds(actor);
+        if (!allowedSubs || !allowedSubs.has(subjectId))
+          throw new AppError('No tienes permiso para gestionar recursos en esta materia.', 403);
+      }
+
+      const now = new Date().toISOString();
+      await execute(
+        `INSERT INTO support_resources(id, subject_id, lesson_id, type, title, description, url, path, mime, size, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         ON CONFLICT(id) DO UPDATE SET
+           title = EXCLUDED.title,
+           description = EXCLUDED.description,
+           lesson_id = EXCLUDED.lesson_id,
+           type = EXCLUDED.type,
+           url = EXCLUDED.url,
+           path = EXCLUDED.path,
+           mime = EXCLUDED.mime,
+           size = EXCLUDED.size`,
+        [id, subjectId, lessonId, type, title, description, url, path, mime, size, now]
+      );
+      return { ok: true, id };
+    }
+    case 'deleteSupportResource': {
+      const id = text(input.id, 'Recurso');
+      const res = await queryOne<{ id: string; subject_id: string; path: string | null }>(
+        'SELECT id, subject_id, path FROM support_resources WHERE id = $1',
+        [id]
+      );
+      if (!res) throw new AppError('Recurso no encontrado.', 404);
+      if (actor && actor.role === 'teacher') {
+        const allowedSubs = await userAccessibleSubjectIds(actor);
+        if (!allowedSubs || !allowedSubs.has(res.subject_id))
+          throw new AppError('No tienes permiso para eliminar este recurso.', 403);
+      }
+      if (res.path) {
+        await deleteFromStorage(MATERIALS_BUCKET, [res.path]);
+      }
+      await execute('DELETE FROM support_resources WHERE id = $1', [id]);
+      return { ok: true, id };
+    }
+    case 'joinGroupByCode': {
+      const code = text(input.code, 'Código de inscripción').trim().toUpperCase();
+      if (!actor) throw new AppError('Debes iniciar sesión para inscribirte.', 401);
+      const group = await queryOne<{
+        id: string;
+        subject_id: string;
+        name: string;
+        is_active: boolean | null;
+        start_date: string | null;
+        end_date: string | null;
+      }>(
+        'SELECT id, subject_id, name, is_active, start_date, end_date FROM subject_groups WHERE UPPER(code) = $1',
+        [code]
+      );
+      if (!group) throw new AppError('Código de inscripción no válido o no encontrado.', 404);
+      if (group.is_active === false) throw new AppError('Este grupo ya no está activo.', 400);
+
+      const now = Date.now();
+      if (group.end_date) {
+        const endTime = new Date(group.end_date).getTime();
+        if (!isNaN(endTime) && now > endTime) {
+          throw new AppError('El periodo de inscripción para este grupo ya finalizó.', 400);
+        }
+      }
+
+      await execute(
+        'INSERT INTO enrollments(user_id, subject_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+        [actor.id, group.subject_id]
+      );
+      await execute('DELETE FROM group_members WHERE user_id = $1 AND subject_id = $2', [
+        actor.id,
+        group.subject_id,
+      ]);
+      await execute(
+        'INSERT INTO group_members(group_id, user_id, subject_id) VALUES ($1, $2, $3)',
+        [group.id, actor.id, group.subject_id]
+      );
+      return { ok: true, groupId: group.id, subjectId: group.subject_id, groupName: group.name };
       break;
     }
     case 'rejectAllJoinRequests':

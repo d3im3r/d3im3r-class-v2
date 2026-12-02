@@ -10,6 +10,8 @@ export type Block = {
   asset?: string;
   start?: number;
 };
+import type { SubjectAreaId } from './subject-areas';
+
 export type Frame = { id: string; title: string; section: string; line: number; blocks: Block[] };
 export type Lesson = {
   id: string;
@@ -41,15 +43,48 @@ export type Subject = {
   name: string;
   code: string;
   description: string;
-  icon: 'code' | 'robot';
+  icon: SubjectAreaId;
   topics: { id: string; name: string }[];
 };
 export type SubjectGroup = {
   id: string;
   subjectId: string;
   name: string;
+  code?: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  isActive?: boolean;
   createdAt: number;
   memberCount?: number;
+};
+
+export type SupportResource = {
+  id: string;
+  subjectId: string;
+  lessonId?: string | null;
+  type: 'file' | 'link';
+  title: string;
+  description?: string;
+  url?: string;
+  path?: string;
+  mime?: string;
+  size?: number;
+  createdAt: string;
+};
+
+export type LearningItemType = 'beamer' | 'markdown' | 'exam';
+
+export type LearningItemSummary = {
+  id: string;
+  subjectId: string;
+  topicId: string;
+  title: string;
+  subtitle?: string;
+  type: LearningItemType;
+  order: number;
+  status: 'draft' | 'published';
+  publishAt?: string | null;
+  isLocked?: boolean;
 };
 export type GroupLessonRelease = {
   groupId: string;
@@ -57,4 +92,9 @@ export type GroupLessonRelease = {
   status: 'inherit' | 'published' | 'draft';
   publishAt?: string | null;
 };
-export type Catalog = { institutions: Institution[]; subjects: Subject[]; lessons: Lesson[] };
+export type Catalog = {
+  institutions: Institution[];
+  subjects: Subject[];
+  lessons: Lesson[];
+  resources?: SupportResource[];
+};

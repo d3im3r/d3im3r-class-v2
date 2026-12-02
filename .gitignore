@@ -27,6 +27,7 @@ next-env.d.ts.bak
 *.sqlite-shm
 
 # Python & TeX build artifacts
+.pytest_cache/
 __pycache__/
 *.py[cod]
 *$py.class

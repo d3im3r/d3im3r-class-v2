@@ -19,6 +19,9 @@ import {
   ChevronUp,
   ChevronDown,
   ChevronLeft,
+  ChevronRight,
+  Search,
+  Filter,
   FolderOpen,
   Ban,
   ShieldAlert,
@@ -37,6 +40,8 @@ import {
   Download,
   FileJson,
   RotateCcw,
+  Image as ImageIcon,
+  X,
 } from 'lucide-react';
 import { toast } from '@/components/ui/sonner';
 import { Button } from '@/components/ui/button';
@@ -47,6 +52,25 @@ import type {
   SubjectGroup,
   GroupLessonRelease,
 } from '@/features/catalog/model/types';
+import {
+  INSTITUTION_COLORS,
+  normalizeInstitutionColor,
+  type InstitutionColorId,
+} from '@/features/catalog/model/institution-colors';
+import {
+  SUBJECT_AREAS,
+  normalizeSubjectArea,
+  getSubjectAreaMeta,
+  type SubjectAreaId,
+} from '@/features/catalog/model/subject-areas';
+import { SubjectAreaIcon } from '@/features/catalog/components/subject-area-icon';
+import {
+  filterStudents,
+  groupStudents,
+  paginateItems,
+  type StudentGroupBy,
+} from '@/features/administration/lib/student-filters';
+import { institutionLogo } from '@/features/catalog/model/institution-logo';
 import { StudentImport } from './student-import';
 import { LessonEditorModal } from './lesson-editor-modal';
 import type { User } from '@/features/auth/types';
@@ -127,7 +151,11 @@ export function AdminPanel({
     [message, setMessage] = useState(''),
     [error, setError] = useState(''),
     [editInstitution, setEditInstitution] = useState<Institution | null>(null),
+    [instColor, setInstColor] = useState<InstitutionColorId>('blue'),
+    [instLogoFile, setInstLogoFile] = useState<File | null>(null),
+    [instLogoPreview, setInstLogoPreview] = useState<string | null>(null),
     [editSubject, setEditSubject] = useState<Subject | null>(null),
+    [subjectIcon, setSubjectIcon] = useState<SubjectAreaId>('code'),
     [selectedInstitution, setSelectedInstitution] = useState(''),
     [selectedSubject, setSelectedSubject] = useState(''),
     [selectedTopic, setSelectedTopic] = useState(''),
@@ -141,6 +169,13 @@ export function AdminPanel({
     [resetUserId, setResetUserId] = useState(''),
     [newPassword, setNewPassword] = useState(''),
     [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]),
+    [studentSearch, setStudentSearch] = useState(''),
+    [studentFilterInst, setStudentFilterInst] = useState(''),
+    [studentFilterSubject, setStudentFilterSubject] = useState(''),
+    [studentFilterGroup, setStudentFilterGroup] = useState(''),
+    [studentGroupBy, setStudentGroupBy] = useState<StudentGroupBy>('subject'),
+    [collapsedBuckets, setCollapsedBuckets] = useState<Record<string, boolean>>({}),
+    [bucketPages, setBucketPages] = useState<Record<string, number>>({}),
     [selectedRequestIds, setSelectedRequestIds] = useState<string[]>([]),
     [bulkAssignOpen, setBulkAssignOpen] = useState(false),
     [bulkSubjectIds, setBulkSubjectIds] = useState<string[]>([]),
@@ -246,27 +281,36 @@ export function AdminPanel({
     event.preventDefault();
     return Object.fromEntries(new FormData(event.currentTarget));
   }
-  async function uploadLogo(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      const response = await fetch('/api/admin/logo', {
-        method: 'POST',
-        body: new FormData(event.currentTarget),
-      });
-      await parseJson(response);
-      await Promise.all([refresh(), onCatalogChange()]);
-      setMessage('Logo actualizado.');
-      toast.success('Logo institucional actualizado.');
-    } catch (error) {
-      const err = error instanceof Error ? error.message : 'No se pudo guardar el logo.';
-      setError(err);
-      toast.error(err);
-    } finally {
-      setBusy(false);
-    }
+  useEffect(() => {
+    setInstColor(normalizeInstitutionColor(editInstitution?.color));
+    setInstLogoFile(null);
+    setInstLogoPreview(editInstitution ? institutionLogo(editInstitution) : null);
+  }, [editInstitution]);
+
+  useEffect(() => {
+    setSubjectIcon(normalizeSubjectArea(editSubject?.icon));
+  }, [editSubject]);
+
+  useEffect(() => {
+    if (!instLogoFile) return;
+    const url = URL.createObjectURL(instLogoFile);
+    setInstLogoPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [instLogoFile]);
+
+  async function uploadLogoFileForInstitution(institutionId: string, file: File): Promise<boolean> {
+    const fd = new FormData();
+    fd.append('id', institutionId);
+    fd.append('logo', file);
+    const response = await fetch('/api/admin/logo', {
+      method: 'POST',
+      body: fd,
+    });
+    await parseJson(response);
+    await Promise.all([refresh(), onCatalogChange()]);
+    return true;
   }
+
   if (!data)
     return (
       <main className="admin-page">
@@ -283,8 +327,7 @@ export function AdminPanel({
   const isAdmin = currentUser?.role === 'admin';
   const showInstitutionsTab = isAdmin || data.institutions.length > 1;
   const currentInstitution =
-    data.institutions.find((i) => i.id === selectedInstitution) ??
-    (!showInstitutionsTab && data.institutions.length === 1 ? data.institutions[0] : null);
+    data.institutions.find((i) => i.id === selectedInstitution) ?? data.institutions[0] ?? null;
   const institutionSubjects = currentInstitution
     ? data.subjects.filter((s) => s.institutionId === currentInstitution.id)
     : [];
@@ -298,6 +341,45 @@ export function AdminPanel({
           .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
       : [];
   const students = data.users.filter((u) => u.role === 'student');
+  const studentFilterCtx = {
+    students,
+    institutions: data.institutions,
+    subjects: data.subjects,
+    enrollments: data.enrollments,
+    institutionMembers: data.institutionMembers,
+    groups: data.groups,
+    groupMembers: data.groupMembers,
+  };
+  const studentFilterCriteria = {
+    query: studentSearch,
+    institutionId: studentFilterInst,
+    subjectId: studentFilterSubject,
+    groupId: studentFilterGroup,
+  };
+  const filteredStudents = filterStudents(studentFilterCtx, studentFilterCriteria);
+  const studentBuckets = groupStudents(
+    filteredStudents,
+    studentFilterCtx,
+    studentFilterCriteria,
+    studentGroupBy
+  );
+  const availableFilterSubjects = studentFilterInst
+    ? data.subjects.filter((s) => s.institutionId === studentFilterInst)
+    : data.subjects;
+  const availableFilterGroups = (data.groups ?? []).filter((g) => {
+    if (studentFilterSubject && studentFilterSubject !== '__unassigned__') {
+      return g.subjectId === studentFilterSubject;
+    }
+    if (studentFilterInst) {
+      const subj = data.subjects.find((s) => s.id === g.subjectId);
+      return subj?.institutionId === studentFilterInst;
+    }
+    return true;
+  });
+  const hasActiveStudentFilters = Boolean(
+    studentSearch.trim() || studentFilterInst || studentFilterSubject || studentFilterGroup
+  );
+  const STUDENTS_PER_PAGE = 20;
   const teachers = data.users.filter((u) => u.role === 'teacher');
   const admins = data.users.filter((u) => u.role === 'admin');
   const pendingRequests = data.joinRequests ?? [];
@@ -309,6 +391,13 @@ export function AdminPanel({
     return t;
   })();
   function goTab(next: string) {
+    if (
+      (next === 'subjects' || next === 'topics' || next === 'lessons') &&
+      !selectedInstitution &&
+      currentInstitution
+    ) {
+      setSelectedInstitution(currentInstitution.id);
+    }
     if (next === 'topics') {
       if (!selectedSubject && institutionSubjects.length > 0) {
         const first = institutionSubjects[0];
@@ -432,11 +521,15 @@ export function AdminPanel({
                 }}
                 className="text-xs py-1 px-2.5 rounded-md border bg-background font-medium focus:outline-none focus:ring-1 focus:ring-primary"
               >
-                {data.institutions.map((i) => (
-                  <option key={i.id} value={i.id}>
-                    {i.shortName}
-                  </option>
-                ))}
+                {data.institutions.length === 0 ? (
+                  <option value="">(Sin instituciones)</option>
+                ) : (
+                  data.institutions.map((i) => (
+                    <option key={i.id} value={i.id}>
+                      {i.shortName}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
           )}
@@ -601,11 +694,23 @@ export function AdminPanel({
             <div className="admin-list">
               {data.institutions.map((i) => {
                 const count = data.subjects.filter((s) => s.institutionId === i.id).length;
+                const logoSrc = institutionLogo(i);
                 return (
                   <div key={i.id} className={selectedInstitution === i.id ? 'is-active' : ''}>
-                    <span className={`institution-dot ${i.color}`} />
+                    {logoSrc ? (
+                      <img
+                        src={logoSrc}
+                        alt={i.shortName}
+                        className="h-9 w-9 shrink-0 rounded-lg border border-border bg-white object-contain p-1"
+                      />
+                    ) : (
+                      <span className={`institution-dot ${i.color}`} />
+                    )}
                     <div>
-                      <strong>{i.name}</strong>
+                      <strong className="flex items-center gap-2">
+                        {logoSrc && <span className={`institution-dot ${i.color}`} />}
+                        <span>{i.name}</span>
+                      </strong>
                       <p>
                         {i.shortName} · {i.city} · {count} {count === 1 ? 'materia' : 'materias'}
                       </p>
@@ -659,13 +764,42 @@ export function AdminPanel({
                 key={editInstitution?.id ?? 'new'}
                 onSubmit={async (e) => {
                   const input = form(e);
-                  if (
-                    await mutate(
-                      { ...input, action: 'institution', id: editInstitution?.id },
-                      'Institución guardada.'
-                    )
-                  )
+                  const targetId =
+                    editInstitution?.id ??
+                    (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                      ? crypto.randomUUID()
+                      : `inst-${Date.now()}`);
+                  const logoToUpload = instLogoFile;
+                  const saved = await mutate(
+                    {
+                      ...input,
+                      color: instColor,
+                      action: 'institution',
+                      id: targetId,
+                    },
+                    logoToUpload ? 'Institución guardada. Subiendo logo…' : 'Institución guardada.'
+                  );
+                  if (saved) {
+                    if (logoToUpload) {
+                      setBusy(true);
+                      try {
+                        await uploadLogoFileForInstitution(targetId, logoToUpload);
+                        toast.success('Logo institucional guardado.');
+                      } catch (err) {
+                        toast.error(
+                          err instanceof Error
+                            ? err.message
+                            : 'La institución se guardó, pero falló la subida del logo.'
+                        );
+                      } finally {
+                        setBusy(false);
+                      }
+                    }
                     setEditInstitution(null);
+                    setInstLogoFile(null);
+                    setInstLogoPreview(null);
+                    setInstColor('blue');
+                  }
                 }}
               >
                 <label>
@@ -700,22 +834,109 @@ export function AdminPanel({
                     />
                   </label>
                 </div>
-                <label>
-                  Identificador visual
-                  <select name="color" defaultValue={editInstitution?.color ?? 'blue'}>
-                    <option value="blue">Azul</option>
-                    <option value="green">Verde</option>
-                  </select>
-                </label>
-                <Button disabled={busy}>
-                  <Save size={15} />
-                  Guardar institución
-                </Button>
-                {editInstitution && (
-                  <Button type="button" variant="ghost" onClick={() => setEditInstitution(null)}>
-                    Cancelar edición
+
+                {/* Selector visual ampliado de 12 identificadores institucionales */}
+                <div className="space-y-2">
+                  <span className="block text-xs font-semibold text-muted-foreground">
+                    Identificador visual ({INSTITUTION_COLORS.length} colores)
+                  </span>
+                  <input type="hidden" name="color" value={instColor} />
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    {INSTITUTION_COLORS.map((c) => {
+                      const active = instColor === c.id;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setInstColor(c.id)}
+                          aria-pressed={active}
+                          className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-all ${
+                            active
+                              ? 'border-primary bg-primary/15 text-foreground ring-2 ring-primary/40'
+                              : 'border-border bg-background/60 text-muted-foreground hover:border-primary/40 hover:text-foreground'
+                          }`}
+                        >
+                          <span
+                            className="h-3.5 w-3.5 shrink-0 rounded-full ring-2 ring-white/20"
+                            style={{ backgroundColor: c.hex }}
+                          />
+                          <span className="truncate">{c.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Carga de logo institucional directamente en creación y edición */}
+                <div className="space-y-2 rounded-xl border border-dashed border-border bg-background/40 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                      <ImageIcon size={14} className="text-primary" />
+                      Logo institucional (opcional)
+                    </span>
+                    {instLogoFile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInstLogoFile(null);
+                          setInstLogoPreview(
+                            editInstitution ? institutionLogo(editInstitution) : null
+                          );
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        <X size={12} />
+                        Quitar archivo
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+                    <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-white p-1.5">
+                      {instLogoPreview ? (
+                        <img
+                          src={instLogoPreview}
+                          alt="Vista previa del logo"
+                          className="h-full w-full object-contain"
+                        />
+                      ) : (
+                        <Building2 size={22} className="text-slate-400" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <input
+                        type="file"
+                        accept=".png,.jpg,.jpeg,.webp,.svg,image/png,image/jpeg,image/webp,image/svg+xml"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0] ?? null;
+                          if (f && f.size > 2 * 1024 * 1024) {
+                            toast.error('El logo debe pesar máximo 2 MB.');
+                            e.target.value = '';
+                            return;
+                          }
+                          setInstLogoFile(f);
+                        }}
+                        className="block w-full text-xs text-muted-foreground file:mr-3 file:rounded-lg file:border-0 file:bg-primary/15 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-primary hover:file:bg-primary/25"
+                      />
+                      <p className="text-[11px] text-muted-foreground">
+                        PNG, JPG, WebP o SVG · hasta 2 MB. Se guardará automáticamente junto con la
+                        institución.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button disabled={busy}>
+                    <Save size={15} />
+                    {editInstitution ? 'Actualizar institución' : 'Guardar institución'}
                   </Button>
-                )}
+                  {editInstitution && (
+                    <Button type="button" variant="ghost" onClick={() => setEditInstitution(null)}>
+                      Cancelar edición
+                    </Button>
+                  )}
+                </div>
               </form>
             ) : (
               <p className="admin-help">
@@ -723,24 +944,10 @@ export function AdminPanel({
                 existentes. La creación y edición de instituciones está reservada al Administrador.
               </p>
             )}
-            {isAdmin && editInstitution && (
-              <form className="logo-upload-form" onSubmit={uploadLogo}>
-                <input type="hidden" name="id" value={editInstitution.id} />
-                <label>
-                  Logo institucional
-                  <input type="file" name="logo" accept=".png,.jpg,.jpeg,.webp" required />
-                  <small>PNG, JPG o WebP · hasta 2 MB</small>
-                </label>
-                <Button disabled={busy} variant="outline">
-                  <Upload size={14} />
-                  Actualizar logo
-                </Button>
-              </form>
-            )}
           </section>
         </div>
       )}
-      {activeTab === 'subjects' && currentInstitution && (
+      {activeTab === 'subjects' && (
         <>
           {showInstitutionsTab && (
             <button type="button" className="back-link" onClick={() => goTab('institutions')}>
@@ -748,203 +955,252 @@ export function AdminPanel({
               Volver a instituciones
             </button>
           )}
-          <div className="admin-two-columns">
-            <section className="admin-card admin-established">
-              <div className="admin-card-header">
-                <div>
-                  <span className="eyebrow">
-                    MATERIAS ESTABLECIDAS · {currentInstitution.shortName}
-                  </span>
-                  <h2>
-                    <BookOpen size={20} />
-                    Materias de {currentInstitution.shortName}
-                  </h2>
-                </div>
-                <span className="admin-count-badge">
-                  {institutionSubjects.length}{' '}
-                  {institutionSubjects.length === 1 ? 'materia' : 'materias'}
-                </span>
-              </div>
-              <p className="admin-help">
-                Selecciona una materia para gestionar únicamente sus temas y clases.
+          {!currentInstitution ? (
+            <div className="admin-card p-8 text-center max-w-lg mx-auto my-8">
+              <Building2 size={36} className="mx-auto mb-3 text-muted-foreground opacity-60" />
+              <h3 className="text-base font-semibold mb-1">Crea primero una institución</h3>
+              <p className="text-xs text-muted-foreground mb-4">
+                Las materias se organizan dentro de una institución. Registra una en la pestaña
+                Instituciones para comenzar a crear materias.
               </p>
-              {institutionSubjects.length ? (
-                <div className="admin-list">
-                  {institutionSubjects.map((s) => {
-                    const lessonCount = data.lessons.filter((l) => l.subjectId === s.id).length;
-                    return (
-                      <div key={s.id} className={selectedSubject === s.id ? 'is-active' : ''}>
-                        <span className="stat-icon sage">
-                          <BookOpen size={17} />
-                        </span>
-                        <div>
-                          <strong>{s.name}</strong>
-                          <p>
-                            {s.code} · {s.topics.length} {s.topics.length === 1 ? 'tema' : 'temas'}{' '}
-                            · {lessonCount} {lessonCount === 1 ? 'clase' : 'clases'}
-                          </p>
-                        </div>
-                        <Button variant="outline" size="sm" onClick={() => copyInviteLink(s.id)}>
-                          {copiedSubject === s.id ? (
-                            <>
-                              <Check size={14} />
-                              Copiado
-                            </>
-                          ) : (
-                            <>
-                              <LinkIcon size={14} />
-                              Inscripción
-                            </>
-                          )}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setEditSubject(s)}
-                          aria-label={`Editar ${s.name}`}
-                        >
-                          <Pencil size={15} />
-                        </Button>
-                        {isAdmin && (
+              <Button onClick={() => goTab('institutions')}>
+                <Building2 size={14} />
+                Ir a Instituciones
+              </Button>
+            </div>
+          ) : (
+            <div className="admin-two-columns">
+              <section className="admin-card admin-established">
+                <div className="admin-card-header">
+                  <div>
+                    <span className="eyebrow">
+                      MATERIAS ESTABLECIDAS · {currentInstitution.shortName}
+                    </span>
+                    <h2>
+                      <BookOpen size={20} />
+                      Materias de {currentInstitution.shortName}
+                    </h2>
+                  </div>
+                  <span className="admin-count-badge">
+                    {institutionSubjects.length}{' '}
+                    {institutionSubjects.length === 1 ? 'materia' : 'materias'}
+                  </span>
+                </div>
+                <p className="admin-help">
+                  Selecciona una materia para gestionar únicamente sus temas y clases.
+                </p>
+                {institutionSubjects.length ? (
+                  <div className="admin-list">
+                    {institutionSubjects.map((s) => {
+                      const lessonCount = data.lessons.filter((l) => l.subjectId === s.id).length;
+                      const areaMeta = getSubjectAreaMeta(s.icon);
+                      return (
+                        <div key={s.id} className={selectedSubject === s.id ? 'is-active' : ''}>
+                          <span
+                            className="stat-icon"
+                            style={{ backgroundColor: areaMeta.softBg, color: areaMeta.accent }}
+                            title={areaMeta.label}
+                          >
+                            <SubjectAreaIcon area={s.icon} size={17} />
+                          </span>
+                          <div>
+                            <strong>{s.name}</strong>
+                            <p>
+                              {s.code} · {areaMeta.badge} · {s.topics.length}{' '}
+                              {s.topics.length === 1 ? 'tema' : 'temas'} · {lessonCount}{' '}
+                              {lessonCount === 1 ? 'clase' : 'clases'}
+                            </p>
+                          </div>
+                          <Button variant="outline" size="sm" onClick={() => copyInviteLink(s.id)}>
+                            {copiedSubject === s.id ? (
+                              <>
+                                <Check size={14} />
+                                Copiado
+                              </>
+                            ) : (
+                              <>
+                                <LinkIcon size={14} />
+                                Inscripción
+                              </>
+                            )}
+                          </Button>
                           <Button
-                            type="button"
-                            variant="outline"
+                            variant="ghost"
                             size="sm"
-                            className="btn-danger-action"
-                            aria-label={`Eliminar materia ${s.name}`}
-                            title="Eliminar materia y todo su contenido"
-                            disabled={busy}
-                            onClick={async () => {
-                              const msg =
-                                lessonCount > 0
-                                  ? `¿Eliminar la materia "${s.name}" (${s.code}) con sus ${s.topics.length} temas y ${lessonCount} clases? Esta acción no se puede deshacer.`
-                                  : `¿Eliminar la materia "${s.name}" (${s.code})?`;
-                              if (!window.confirm(msg)) return;
-                              if (selectedSubject === s.id) {
-                                setSelectedSubject('');
-                                setSelectedTopic('');
-                              }
-                              if (editSubject?.id === s.id) setEditSubject(null);
-                              await mutate(
-                                {
-                                  action: 'deleteSubject',
-                                  subjectId: s.id,
-                                },
-                                'Materia eliminada.'
-                              );
-                              await onCatalogChange();
+                            onClick={() => setEditSubject(s)}
+                            aria-label={`Editar ${s.name}`}
+                          >
+                            <Pencil size={15} />
+                          </Button>
+                          {isAdmin && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="btn-danger-action"
+                              aria-label={`Eliminar materia ${s.name}`}
+                              title="Eliminar materia y todo su contenido"
+                              disabled={busy}
+                              onClick={async () => {
+                                const msg =
+                                  lessonCount > 0
+                                    ? `¿Eliminar la materia "${s.name}" (${s.code}) con sus ${s.topics.length} temas y ${lessonCount} clases? Esta acción no se puede deshacer.`
+                                    : `¿Eliminar la materia "${s.name}" (${s.code})?`;
+                                if (!window.confirm(msg)) return;
+                                if (selectedSubject === s.id) {
+                                  setSelectedSubject('');
+                                  setSelectedTopic('');
+                                }
+                                if (editSubject?.id === s.id) setEditSubject(null);
+                                await mutate(
+                                  {
+                                    action: 'deleteSubject',
+                                    subjectId: s.id,
+                                  },
+                                  'Materia eliminada.'
+                                );
+                                await onCatalogChange();
+                              }}
+                            >
+                              <Trash2 size={14} />
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            onClick={() => {
+                              setSelectedSubject(s.id);
+                              setSelectedTopic('');
+                              goTab('topics');
                             }}
                           >
-                            <Trash2 size={14} />
+                            Ver temas
+                            <ArrowRight size={14} />
                           </Button>
-                        )}
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            setSelectedSubject(s.id);
-                            setSelectedTopic('');
-                            goTab('topics');
-                          }}
-                        >
-                          Ver temas
-                          <ArrowRight size={14} />
-                        </Button>
-                      </div>
-                    );
-                  })}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="admin-help">
+                    Aún no hay materias registradas en {currentInstitution.shortName}. Añade la
+                    primera desde el panel derecho.
+                  </p>
+                )}
+              </section>
+              <section className="admin-card admin-create">
+                <div className="admin-card-header">
+                  <div>
+                    <span className="eyebrow">
+                      {editSubject ? 'MODO EDICIÓN' : 'AÑADIR A ' + currentInstitution.shortName}
+                    </span>
+                    <h2>
+                      <Plus size={19} />
+                      {editSubject ? `Editar materia` : `Nueva materia`}
+                    </h2>
+                  </div>
                 </div>
-              ) : (
-                <p className="admin-help">
-                  Aún no hay materias registradas en {currentInstitution.shortName}. Añade la
-                  primera desde el panel derecho.
-                </p>
-              )}
-            </section>
-            <section className="admin-card admin-create">
-              <div className="admin-card-header">
-                <div>
-                  <span className="eyebrow">
-                    {editSubject ? 'MODO EDICIÓN' : 'AÑADIR A ' + currentInstitution.shortName}
-                  </span>
-                  <h2>
-                    <Plus size={19} />
-                    {editSubject ? `Editar materia` : `Nueva materia`}
-                  </h2>
-                </div>
-              </div>
-              <form
-                key={editSubject?.id ?? `new-${currentInstitution.id}`}
-                onSubmit={async (e) => {
-                  const node = e.currentTarget,
-                    input = form(e);
-                  if (
-                    await mutate(
-                      {
-                        ...input,
-                        action: 'subject',
-                        institutionId: currentInstitution.id,
-                        id: editSubject?.id,
-                      },
-                      'Materia guardada. Entra a sus temas para organizar sus clases.'
-                    )
-                  ) {
-                    setEditSubject(null);
-                    node.reset();
-                  }
-                }}
-              >
-                <input type="hidden" name="institutionId" value={currentInstitution.id} />
-                <label>
-                  Nombre de la materia
-                  <input
-                    name="name"
-                    required
-                    maxLength={120}
-                    defaultValue={editSubject?.name}
-                    placeholder="Ej. Programación en Python"
-                  />
-                </label>
-                <div className="form-grid">
+                <form
+                  key={editSubject?.id ?? `new-${currentInstitution.id}`}
+                  onSubmit={async (e) => {
+                    const node = e.currentTarget,
+                      input = form(e);
+                    if (
+                      await mutate(
+                        {
+                          ...input,
+                          action: 'subject',
+                          institutionId: currentInstitution.id,
+                          id: editSubject?.id,
+                        },
+                        'Materia guardada. Entra a sus temas para organizar sus clases.'
+                      )
+                    ) {
+                      setEditSubject(null);
+                      setSubjectIcon('code');
+                      node.reset();
+                    }
+                  }}
+                >
+                  <input type="hidden" name="institutionId" value={currentInstitution.id} />
+                  <div className="form-grid">
+                    <label>
+                      Nombre de la materia
+                      <input
+                        name="name"
+                        required
+                        maxLength={120}
+                        defaultValue={editSubject?.name}
+                        placeholder="Ej. Programación en Python"
+                      />
+                    </label>
+                    <label>
+                      Código
+                      <input
+                        name="code"
+                        required
+                        maxLength={40}
+                        defaultValue={editSubject?.code}
+                        placeholder="Ej. PROG-01"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Selector visual de 14 áreas temáticas para las materias */}
+                  <div className="space-y-2">
+                    <span className="block text-xs font-semibold text-muted-foreground">
+                      Área visual ({SUBJECT_AREAS.length} áreas)
+                    </span>
+                    <input type="hidden" name="icon" value={subjectIcon} />
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {SUBJECT_AREAS.map((area) => {
+                        const active = subjectIcon === area.id;
+                        return (
+                          <button
+                            key={area.id}
+                            type="button"
+                            onClick={() => setSubjectIcon(area.id)}
+                            aria-pressed={active}
+                            className={`flex items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-all ${
+                              active
+                                ? 'border-primary bg-primary/15 text-foreground ring-2 ring-primary/40'
+                                : 'border-border bg-background/60 text-muted-foreground hover:border-primary/40 hover:text-foreground'
+                            }`}
+                          >
+                            <span
+                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md"
+                              style={{ backgroundColor: area.softBg, color: area.accent }}
+                            >
+                              <SubjectAreaIcon area={area.id} size={15} />
+                            </span>
+                            <span className="truncate">{area.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                   <label>
-                    Código
-                    <input
-                      name="code"
-                      required
-                      maxLength={40}
-                      defaultValue={editSubject?.code}
-                      placeholder="Ej. PROG-01"
+                    Descripción (opcional)
+                    <textarea
+                      name="description"
+                      maxLength={600}
+                      rows={2}
+                      defaultValue={editSubject?.description}
+                      placeholder="Opcional · qué aprenderán los alumnos en esta materia"
                     />
                   </label>
-                  <label>
-                    Área visual
-                    <select name="icon" defaultValue={editSubject?.icon ?? 'code'}>
-                      <option value="code">Programación y tecnología</option>
-                      <option value="robot">Ingeniería y robótica</option>
-                    </select>
-                  </label>
-                </div>
-                <label>
-                  Descripción (opcional)
-                  <textarea
-                    name="description"
-                    maxLength={600}
-                    rows={2}
-                    defaultValue={editSubject?.description}
-                    placeholder="Opcional · qué aprenderán los alumnos en esta materia"
-                  />
-                </label>
-                <Button disabled={busy}>
-                  <Save size={15} />
-                  Guardar materia
-                </Button>
-                {editSubject && (
-                  <Button type="button" variant="ghost" onClick={() => setEditSubject(null)}>
-                    Cancelar edición
+                  <Button disabled={busy}>
+                    <Save size={15} />
+                    Guardar materia
                   </Button>
-                )}
-              </form>
-            </section>
-          </div>
+                  {editSubject && (
+                    <Button type="button" variant="ghost" onClick={() => setEditSubject(null)}>
+                      Cancelar edición
+                    </Button>
+                  )}
+                </form>
+              </section>
+            </div>
+          )}
         </>
       )}
       {activeTab === 'topics' && (
@@ -2328,8 +2584,158 @@ export function AdminPanel({
                 </h2>
               </div>
               <span className="admin-count-badge">
-                {students.length} {students.length === 1 ? 'alumno' : 'alumnos'}
+                {hasActiveStudentFilters
+                  ? `${filteredStudents.length} de ${students.length}`
+                  : `${students.length} ${students.length === 1 ? 'alumno' : 'alumnos'}`}
               </span>
+            </div>
+
+            {/* Barra de discretización y filtros para evitar listados largos */}
+            <div className="mb-4 rounded-xl border border-border bg-background/50 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <Filter size={13} className="text-primary" />
+                  Filtrar y organizar alumnos
+                </span>
+                <div className="flex items-center gap-2">
+                  {studentBuckets.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allCollapsed = studentBuckets.every((b) => collapsedBuckets[b.id]);
+                        if (allCollapsed) {
+                          setCollapsedBuckets({});
+                        } else {
+                          const next: Record<string, boolean> = {};
+                          for (const b of studentBuckets) next[b.id] = true;
+                          setCollapsedBuckets(next);
+                        }
+                      }}
+                      className="text-[11px] font-medium text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
+                    >
+                      {studentBuckets.every((b) => collapsedBuckets[b.id])
+                        ? 'Expandir secciones'
+                        : 'Colapsar secciones'}
+                    </button>
+                  )}
+                  {hasActiveStudentFilters && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStudentSearch('');
+                        setStudentFilterInst('');
+                        setStudentFilterSubject('');
+                        setStudentFilterGroup('');
+                        setBucketPages({});
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <X size={11} />
+                      Limpiar filtros
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="relative">
+                <Search
+                  size={14}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                />
+                <input
+                  type="search"
+                  value={studentSearch}
+                  onChange={(e) => {
+                    setStudentSearch(e.target.value);
+                    setBucketPages({});
+                  }}
+                  placeholder="Buscar alumno por nombre, usuario o correo..."
+                  className="w-full rounded-lg border border-border bg-background py-2 pl-9 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {data.institutions.length > 1 && (
+                  <label className="text-[11px] font-medium text-muted-foreground">
+                    Institución
+                    <select
+                      value={studentFilterInst}
+                      onChange={(e) => {
+                        setStudentFilterInst(e.target.value);
+                        setStudentFilterSubject('');
+                        setStudentFilterGroup('');
+                        setBucketPages({});
+                      }}
+                      className="mt-1 w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                    >
+                      <option value="">Todas ({data.institutions.length})</option>
+                      {data.institutions.map((i) => (
+                        <option key={i.id} value={i.id}>
+                          {i.shortName}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                <label className="text-[11px] font-medium text-muted-foreground">
+                  Materia
+                  <select
+                    value={studentFilterSubject}
+                    onChange={(e) => {
+                      setStudentFilterSubject(e.target.value);
+                      setStudentFilterGroup('');
+                      setBucketPages({});
+                    }}
+                    className="mt-1 w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                  >
+                    <option value="">Todas las materias</option>
+                    <option value="__unassigned__">Sin materias asignadas</option>
+                    {availableFilterSubjects.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.code})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="text-[11px] font-medium text-muted-foreground">
+                  Cohorte / Grupo
+                  <select
+                    value={studentFilterGroup}
+                    onChange={(e) => {
+                      setStudentFilterGroup(e.target.value);
+                      setBucketPages({});
+                    }}
+                    className="mt-1 w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                  >
+                    <option value="">Todos los grupos</option>
+                    <option value="__no_group__">Sin cohorte asignada</option>
+                    {availableFilterGroups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="text-[11px] font-medium text-muted-foreground">
+                  Organizar lista
+                  <select
+                    value={studentGroupBy}
+                    onChange={(e) => {
+                      setStudentGroupBy(e.target.value as StudentGroupBy);
+                      setCollapsedBuckets({});
+                      setBucketPages({});
+                    }}
+                    className="mt-1 w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                  >
+                    <option value="subject">Agrupar por materia</option>
+                    <option value="group">Agrupar por cohorte / grupo</option>
+                    <option value="none">Lista plana (paginada)</option>
+                  </select>
+                </label>
+              </div>
             </div>
 
             {pendingRequests.length > 0 && (
@@ -2531,12 +2937,30 @@ export function AdminPanel({
                   setStudentTopics(stMap);
                 }}
               >
-                <option value="">Seleccionar alumno para gestionar sus materias</option>
-                {students.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name} · {u.username}
-                  </option>
-                ))}
+                <option value="">
+                  Seleccionar alumno ({filteredStudents.length}{' '}
+                  {hasActiveStudentFilters ? 'filtrados' : 'disponibles'})
+                </option>
+                {(() => {
+                  const selectedOutsideFilter =
+                    student && !filteredStudents.some((u) => u.id === student)
+                      ? students.find((u) => u.id === student)
+                      : null;
+                  return (
+                    <>
+                      {selectedOutsideFilter && (
+                        <option key={selectedOutsideFilter.id} value={selectedOutsideFilter.id}>
+                          {selectedOutsideFilter.name} · {selectedOutsideFilter.username}
+                        </option>
+                      )}
+                      {filteredStudents.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} · {u.username}
+                        </option>
+                      ))}
+                    </>
+                  );
+                })()}
               </select>
             </label>
             {student ? (
@@ -2693,14 +3117,28 @@ export function AdminPanel({
               <label className="flex items-center gap-2 cursor-pointer font-medium select-none">
                 <input
                   type="checkbox"
-                  checked={students.length > 0 && selectedStudentIds.length === students.length}
+                  checked={
+                    filteredStudents.length > 0 &&
+                    filteredStudents.every((s) => selectedStudentIds.includes(s.id))
+                  }
                   onChange={(e) => {
-                    if (e.target.checked) setSelectedStudentIds(students.map((s) => s.id));
-                    else setSelectedStudentIds([]);
+                    const visibleIds = filteredStudents.map((s) => s.id);
+                    if (e.target.checked) {
+                      setSelectedStudentIds((prev) =>
+                        Array.from(new Set([...prev, ...visibleIds]))
+                      );
+                    } else {
+                      const visibleSet = new Set(visibleIds);
+                      setSelectedStudentIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+                    }
                   }}
                   className="rounded border w-3.5 h-3.5 accent-primary cursor-pointer"
                 />
-                <span>Seleccionar todos ({students.length})</span>
+                <span>
+                  {hasActiveStudentFilters
+                    ? `Seleccionar filtrados (${filteredStudents.length})`
+                    : `Seleccionar todos (${filteredStudents.length})`}
+                </span>
               </label>
               <div className="flex items-center gap-2">
                 {selectedStudentIds.length > 0 && (
@@ -2902,115 +3340,298 @@ export function AdminPanel({
                 </div>
               </div>
             )}
-            <div className="admin-list student-list">
-              {students.map((u) => {
-                const userBans = (data.bans ?? []).filter((b) => b.userId === u.id);
-                return (
-                  <div key={u.id} className={student === u.id ? 'is-active' : ''}>
-                    <input
-                      type="checkbox"
-                      checked={selectedStudentIds.includes(u.id)}
-                      onChange={(e) => {
-                        if (e.target.checked) setSelectedStudentIds((prev) => [...prev, u.id]);
-                        else setSelectedStudentIds((prev) => prev.filter((id) => id !== u.id));
-                      }}
-                      className="rounded border w-3.5 h-3.5 accent-primary cursor-pointer mr-1"
-                    />
-                    <span className="stat-icon sage">
-                      <Users size={16} />
-                    </span>
-                    <div>
-                      <strong>{u.name}</strong>
-                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-xs text-muted-foreground">
-                        <span>
-                          {u.username} · {data.enrollments.filter((a) => a.userId === u.id).length}{' '}
-                          materias asignadas
-                        </span>
-                        {(() => {
-                          const memberships = (data.groupMembers ?? []).filter(
-                            (gm) => gm.userId === u.id
-                          );
-                          if (memberships.length === 0) return null;
-                          return memberships.map((gm) => {
-                            const grp = (data.groups ?? []).find((g) => g.id === gm.groupId);
-                            if (!grp) return null;
-                            return (
-                              <span
-                                key={gm.groupId}
-                                className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                              >
-                                {grp.name}
-                              </span>
-                            );
-                          });
-                        })()}
-                        {userBans.length > 0 && (
-                          <span className="text-red-500 font-semibold">
-                            ({userBans.length} baneos)
+            {studentBuckets.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-border p-8 text-center">
+                <Users size={28} className="mx-auto mb-2 text-muted-foreground opacity-60" />
+                <p className="text-sm font-medium text-foreground">
+                  {students.length === 0
+                    ? 'Aún no hay alumnos registrados'
+                    : 'Ningún alumno coincide con los filtros actuales'}
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {students.length === 0
+                    ? 'Crea una cuenta individual o importa un listado desde Excel/CSV en el panel derecho.'
+                    : 'Prueba cambiando la materia, el grupo o limpiando la búsqueda.'}
+                </p>
+                {hasActiveStudentFilters && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-3"
+                    onClick={() => {
+                      setStudentSearch('');
+                      setStudentFilterInst('');
+                      setStudentFilterSubject('');
+                      setStudentFilterGroup('');
+                      setBucketPages({});
+                    }}
+                  >
+                    Limpiar filtros
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {studentBuckets.map((bucket) => {
+                  const isCollapsed = Boolean(collapsedBuckets[bucket.id]);
+                  const bucketIds = bucket.students.map((u) => u.id);
+                  const allBucketSelected =
+                    bucketIds.length > 0 &&
+                    bucketIds.every((id) => selectedStudentIds.includes(id));
+                  const paged = paginateItems(
+                    bucket.students,
+                    bucketPages[bucket.id] ?? 1,
+                    STUDENTS_PER_PAGE
+                  );
+                  const showBucketHeader = studentGroupBy !== 'none';
+
+                  return (
+                    <div
+                      key={bucket.id}
+                      className="rounded-xl border border-border/80 bg-background/30 overflow-hidden"
+                    >
+                      {showBucketHeader && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-3 py-2.5">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={allBucketSelected}
+                              aria-label={`Seleccionar alumnos de ${bucket.title}`}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedStudentIds((prev) =>
+                                    Array.from(new Set([...prev, ...bucketIds]))
+                                  );
+                                } else {
+                                  const bSet = new Set(bucketIds);
+                                  setSelectedStudentIds((prev) =>
+                                    prev.filter((id) => !bSet.has(id))
+                                  );
+                                }
+                              }}
+                              className="rounded border w-3.5 h-3.5 accent-primary cursor-pointer"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCollapsedBuckets((prev) => ({
+                                  ...prev,
+                                  [bucket.id]: !prev[bucket.id],
+                                }))
+                              }
+                              className="flex items-center gap-2 text-left min-w-0"
+                            >
+                              {isCollapsed ? (
+                                <ChevronRight
+                                  size={15}
+                                  className="shrink-0 text-muted-foreground"
+                                />
+                              ) : (
+                                <ChevronDown size={15} className="shrink-0 text-muted-foreground" />
+                              )}
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <strong className="text-xs font-semibold text-foreground truncate">
+                                    {bucket.title}
+                                  </strong>
+                                  {bucket.badge && (
+                                    <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                                      {bucket.badge}
+                                    </span>
+                                  )}
+                                </div>
+                                {bucket.subtitle && (
+                                  <span className="block text-[11px] text-muted-foreground truncate">
+                                    {bucket.subtitle}
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          </div>
+                          <span className="rounded-full bg-background px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground border border-border">
+                            {bucket.students.length}{' '}
+                            {bucket.students.length === 1 ? 'alumno' : 'alumnos'}
                           </span>
-                        )}
-                      </div>
+                        </div>
+                      )}
+
+                      {!isCollapsed && (
+                        <div className="p-2">
+                          <div className="admin-list student-list">
+                            {paged.items.map((u) => {
+                              const userBans = (data.bans ?? []).filter((b) => b.userId === u.id);
+                              return (
+                                <div
+                                  key={`${bucket.id}-${u.id}`}
+                                  className={student === u.id ? 'is-active' : ''}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedStudentIds.includes(u.id)}
+                                    onChange={(e) => {
+                                      if (e.target.checked)
+                                        setSelectedStudentIds((prev) =>
+                                          Array.from(new Set([...prev, u.id]))
+                                        );
+                                      else
+                                        setSelectedStudentIds((prev) =>
+                                          prev.filter((id) => id !== u.id)
+                                        );
+                                    }}
+                                    className="rounded border w-3.5 h-3.5 accent-primary cursor-pointer mr-1"
+                                  />
+                                  <span className="stat-icon sage">
+                                    <Users size={16} />
+                                  </span>
+                                  <div>
+                                    <strong>{u.name}</strong>
+                                    <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-xs text-muted-foreground">
+                                      <span>
+                                        {u.username} ·{' '}
+                                        {data.enrollments.filter((a) => a.userId === u.id).length}{' '}
+                                        materias
+                                      </span>
+                                      {(() => {
+                                        const memberships = (data.groupMembers ?? []).filter(
+                                          (gm) => gm.userId === u.id
+                                        );
+                                        if (memberships.length === 0) return null;
+                                        return memberships.map((gm) => {
+                                          const grp = (data.groups ?? []).find(
+                                            (g) => g.id === gm.groupId
+                                          );
+                                          if (!grp) return null;
+                                          return (
+                                            <span
+                                              key={gm.groupId}
+                                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                            >
+                                              {grp.name}
+                                            </span>
+                                          );
+                                        });
+                                      })()}
+                                      {userBans.length > 0 && (
+                                        <span className="text-red-500 font-semibold">
+                                          ({userBans.length} baneos)
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <div className="flex gap-1.5">
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => {
+                                        setStudent(u.id);
+                                        setAssigned(
+                                          data.enrollments
+                                            .filter((a) => a.userId === u.id)
+                                            .map((a) => a.subjectId)
+                                        );
+                                        setBanSubject('');
+                                        setBanReason('');
+                                      }}
+                                    >
+                                      Gestionar
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => {
+                                        setResetUserId(u.id);
+                                        setNewPassword('');
+                                      }}
+                                      title="Restablecer contraseña"
+                                    >
+                                      <KeyRound size={14} />
+                                      Clave
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      className="text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                                      disabled={busy}
+                                      onClick={async () => {
+                                        if (
+                                          !window.confirm(
+                                            `¿Eliminar al alumno "${u.name}" (${u.username})? Se borrará su progreso y accesos.`
+                                          )
+                                        )
+                                          return;
+                                        if (
+                                          await mutate(
+                                            { action: 'deleteStudent', userId: u.id },
+                                            `Alumno "${u.name}" eliminado correctamente.`
+                                          )
+                                        ) {
+                                          setSelectedStudentIds((prev) =>
+                                            prev.filter((id) => id !== u.id)
+                                          );
+                                          if (student === u.id) setStudent('');
+                                        }
+                                      }}
+                                      title="Eliminar alumno"
+                                    >
+                                      <Trash2 size={14} />
+                                    </Button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {paged.totalPages > 1 && (
+                            <div className="mt-2 flex items-center justify-between border-t border-border/60 pt-2 px-1 text-xs text-muted-foreground">
+                              <span>
+                                Mostrando {paged.startIndex + 1}–{paged.endIndex} de{' '}
+                                {bucket.students.length}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={paged.page <= 1}
+                                  onClick={() =>
+                                    setBucketPages((prev) => ({
+                                      ...prev,
+                                      [bucket.id]: Math.max(1, paged.page - 1),
+                                    }))
+                                  }
+                                >
+                                  <ChevronLeft size={13} />
+                                  Anterior
+                                </Button>
+                                <span className="px-1.5 font-medium text-foreground">
+                                  {paged.page} / {paged.totalPages}
+                                </span>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={paged.page >= paged.totalPages}
+                                  onClick={() =>
+                                    setBucketPages((prev) => ({
+                                      ...prev,
+                                      [bucket.id]: Math.min(paged.totalPages, paged.page + 1),
+                                    }))
+                                  }
+                                >
+                                  Siguiente
+                                  <ChevronRight size={13} />
+                                </Button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <div className="flex gap-1.5">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          setStudent(u.id);
-                          setAssigned(
-                            data.enrollments
-                              .filter((a) => a.userId === u.id)
-                              .map((a) => a.subjectId)
-                          );
-                          setBanSubject('');
-                          setBanReason('');
-                        }}
-                      >
-                        Gestionar
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setResetUserId(u.id);
-                          setNewPassword('');
-                        }}
-                        title="Restablecer contraseña"
-                      >
-                        <KeyRound size={14} />
-                        Clave
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
-                        disabled={busy}
-                        onClick={async () => {
-                          if (
-                            !window.confirm(
-                              `¿Eliminar al alumno "${u.name}" (${u.username})? Se borrará su progreso y accesos.`
-                            )
-                          )
-                            return;
-                          if (
-                            await mutate(
-                              { action: 'deleteStudent', userId: u.id },
-                              `Alumno "${u.name}" eliminado correctamente.`
-                            )
-                          ) {
-                            setSelectedStudentIds((prev) => prev.filter((id) => id !== u.id));
-                            if (student === u.id) setStudent('');
-                          }
-                        }}
-                        title="Eliminar alumno"
-                      >
-                        <Trash2 size={14} />
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
             {resetUserId &&
               students.some((s) => s.id === resetUserId) &&
               (() => {
