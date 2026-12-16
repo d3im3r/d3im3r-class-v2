@@ -447,10 +447,10 @@ export function sameOrigin(request: Request) {
     const url = new URL(origin);
     const forwardedHost = request.headers.get('x-forwarded-host');
     const host = forwardedHost ?? request.headers.get('host') ?? new URL(request.url).host;
-    if (
-      !['http:', 'https:'].includes(url.protocol) ||
-      (url.host !== host && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1')
-    )
+    const isLocalDevOrigin =
+      process.env.NODE_ENV !== 'production' &&
+      (url.hostname === 'localhost' || url.hostname === '127.0.0.1');
+    if (!['http:', 'https:'].includes(url.protocol) || (url.host !== host && !isLocalDevOrigin))
       throw new Error();
   } catch {
     throw new AppError('Origen de solicitud no permitido.', 403);
