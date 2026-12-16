@@ -29,11 +29,10 @@ export function StudentCodeEnrollModal({
 
     setLoading(true);
     try {
-      const res = await fetch('/api/admin', {
+      const res = await fetch('/api/catalog/enroll', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'joinGroupByCode',
           code: cleanCode,
         }),
       });

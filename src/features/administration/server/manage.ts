@@ -17,6 +17,7 @@ import type {
   Lesson,
   SubjectGroup,
   GroupLessonRelease,
+  SupportResource,
 } from '@/features/catalog/model/types';
 import { normalizeInstitutionColor } from '@/features/catalog/model/institution-colors';
 import { normalizeSubjectArea } from '@/features/catalog/model/subject-areas';
@@ -179,7 +180,7 @@ export async function snapshot(actor?: User) {
   }
 
   let groups = await query<SubjectGroup>(
-    'SELECT id, subject_id AS "subjectId", name, created_at AS "createdAt" FROM subject_groups ORDER BY created_at ASC'
+    'SELECT id, subject_id AS "subjectId", name, code, start_date AS "startDate", end_date AS "endDate", is_active AS "isActive", created_at AS "createdAt" FROM subject_groups ORDER BY created_at ASC'
   );
   if (!isUnrestricted) {
     groups = groups.filter((g) => subjectIdSet.has(g.subjectId));
@@ -235,6 +236,13 @@ export async function snapshot(actor?: User) {
     institutionMembers = institutionMembers.filter((im) => im.userId === actor.id);
   }
 
+  let supportResources = await query<SupportResource>(
+    'SELECT id, subject_id AS "subjectId", lesson_id AS "lessonId", type, title, description, url, path, mime, size, created_at AS "createdAt" FROM support_resources ORDER BY created_at DESC'
+  );
+  if (!isUnrestricted) {
+    supportResources = supportResources.filter((sr) => subjectIdSet.has(sr.subjectId));
+  }
+
   return {
     institutions,
     subjects,
@@ -249,6 +257,7 @@ export async function snapshot(actor?: User) {
     groups,
     groupMembers,
     groupLessonReleases,
+    supportResources,
   };
 }
 
@@ -582,11 +591,16 @@ export async function manage(input: Record<string, unknown>, actor?: User) {
               userId,
               sId,
             ]);
+            await execute('DELETE FROM group_members WHERE user_id = $1 AND subject_id = $2', [
+              userId,
+              sId,
+            ]);
           }
         }
       } else {
         await execute('DELETE FROM enrollments WHERE user_id = $1', [userId]);
         await execute('DELETE FROM topic_enrollments WHERE user_id = $1', [userId]);
+        await execute('DELETE FROM group_members WHERE user_id = $1', [userId]);
         for (const id of ids) {
           await execute(
             'INSERT INTO enrollments(user_id, subject_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
@@ -599,18 +613,21 @@ export async function manage(input: Record<string, unknown>, actor?: User) {
         }
       }
 
-      // Si el usuario es docente, sincronizar membresías institucionales
-      if (targetUser.role === 'teacher' && ids.length > 0) {
-        const placeholders = ids.map((_, i) => `$${i + 1}`).join(',');
-        const subjectInstitutions = await query<{ institution_id: string }>(
-          `SELECT DISTINCT institution_id FROM subjects WHERE id IN (${placeholders})`,
-          ids
-        );
-        for (const inst of subjectInstitutions) {
-          await execute(
-            'INSERT INTO institution_members(user_id, institution_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-            [userId, inst.institution_id]
+      // Si el usuario es docente, sincronizar membresías institucionales con sus materias vigentes
+      if (targetUser.role === 'teacher') {
+        await execute('DELETE FROM institution_members WHERE user_id = $1', [userId]);
+        if (ids.length > 0) {
+          const placeholders = ids.map((_, i) => `$${i + 1}`).join(',');
+          const subjectInstitutions = await query<{ institution_id: string }>(
+            `SELECT DISTINCT institution_id FROM subjects WHERE id IN (${placeholders})`,
+            ids
           );
+          for (const inst of subjectInstitutions) {
+            await execute(
+              'INSERT INTO institution_members(user_id, institution_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+              [userId, inst.institution_id]
+            );
+          }
         }
       }
       break;
@@ -723,16 +740,19 @@ export async function manage(input: Record<string, unknown>, actor?: User) {
       const firstRow = await lessonRecord(lessonIds[0]);
       if (!firstRow) throw new AppError('Clase no encontrada.', 404);
 
-      if (actor && actor.role === 'teacher') {
-        const allowedSubs = await userAccessibleSubjectIds(actor);
-        if (!allowedSubs || !allowedSubs.has(firstRow.subject_id))
-          throw new AppError('No tienes permiso para ordenar clases de esta materia.', 403);
+      const allowedSubsForReorder =
+        actor && actor.role === 'teacher' ? await userAccessibleSubjectIds(actor) : null;
+      if (allowedSubsForReorder && !allowedSubsForReorder.has(firstRow.subject_id)) {
+        throw new AppError('No tienes permiso para ordenar clases de esta materia.', 403);
       }
 
       for (let i = 0; i < lessonIds.length; i++) {
         const id = lessonIds[i];
         const row = await lessonRecord(id);
         if (!row) continue;
+        if (allowedSubsForReorder && !allowedSubsForReorder.has(row.subject_id)) {
+          throw new AppError('No tienes permiso para ordenar clases de esta materia.', 403);
+        }
         const currentData = object(row) as Lesson;
         currentData.order = i;
         const jsonStr = JSON.stringify(currentData);
@@ -820,6 +840,11 @@ export async function manage(input: Record<string, unknown>, actor?: User) {
         frames,
         diagnostics,
         status,
+        ...(existingData?.order !== undefined ? { order: existingData.order } : {}),
+        ...(existingData?.publishAt !== undefined ? { publishAt: existingData.publishAt } : {}),
+        ...(existingData?.toolsEnabled !== undefined
+          ? { toolsEnabled: existingData.toolsEnabled }
+          : {}),
       };
 
       await execute(
@@ -1225,10 +1250,16 @@ export async function manage(input: Record<string, unknown>, actor?: User) {
       }
 
       const startDateStr = text(input.startDate, 'Fecha de inicio');
-      const daysOfWeek =
-        Array.isArray(input.daysOfWeek) && input.daysOfWeek.length > 0
-          ? (input.daysOfWeek as number[])
-          : [1]; // Por defecto lunes
+      const rawDays =
+        Array.isArray(input.daysOfWeek) && input.daysOfWeek.length > 0 ? input.daysOfWeek : [1];
+      const daysOfWeek = Array.from(
+        new Set(
+          rawDays.map((d) => Number(d)).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+        )
+      );
+      if (daysOfWeek.length === 0) {
+        throw new AppError('Selecciona al menos un día de la semana válido (0-6).', 400);
+      }
       const timeStr = input.timeOfDay ? String(input.timeOfDay) : '08:00';
       const [hours, minutes] = timeStr.split(':').map((n) => parseInt(n, 10) || 0);
 
@@ -1240,14 +1271,32 @@ export async function manage(input: Record<string, unknown>, actor?: User) {
       const parsedLessons = rawLessons.map((r) => object(r) as Lesson);
       parsedLessons.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 
-      // Iniciar cursor en la fecha dada
-      const cursor = new Date(startDateStr);
-      cursor.setHours(hours, minutes, 0, 0);
+      // Parsear YYYY-MM-DD en calendario local para evitar desplazamiento de día por UTC
+      const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startDateStr.trim());
+      const cursor = dateOnlyMatch
+        ? new Date(
+            Number(dateOnlyMatch[1]),
+            Number(dateOnlyMatch[2]) - 1,
+            Number(dateOnlyMatch[3]),
+            hours,
+            minutes,
+            0,
+            0
+          )
+        : new Date(startDateStr);
+      if (Number.isNaN(cursor.getTime())) {
+        throw new AppError('Fecha de inicio no válida.', 400);
+      }
+      if (!dateOnlyMatch) {
+        cursor.setHours(hours, minutes, 0, 0);
+      }
 
       const releases: Array<{ lessonId: string; publishAt: string }> = [];
       for (const lesson of parsedLessons) {
-        while (!daysOfWeek.includes(cursor.getDay())) {
+        let guard = 0;
+        while (!daysOfWeek.includes(cursor.getDay()) && guard < 8) {
           cursor.setDate(cursor.getDate() + 1);
+          guard++;
         }
         const publishAtIso = cursor.toISOString();
         releases.push({ lessonId: lesson.id, publishAt: publishAtIso });
@@ -1272,7 +1321,18 @@ export async function manage(input: Record<string, unknown>, actor?: User) {
       const type = input.type === 'link' ? 'link' : 'file';
       const title = text(input.title, 'Título del recurso');
       const description = input.description ? String(input.description) : null;
-      const url = input.url ? String(input.url) : null;
+      const url = input.url ? String(input.url).trim() : null;
+      if (type === 'link') {
+        if (!url) throw new AppError('La URL del enlace es obligatoria.', 400);
+        try {
+          const parsedUrl = new URL(url);
+          if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+            throw new Error('Protocolo no permitido');
+          }
+        } catch {
+          throw new AppError('La URL del enlace debe iniciar con http:// o https://.', 400);
+        }
+      }
       const path = input.path ? String(input.path) : null;
       const mime = input.mime ? String(input.mime) : null;
       const size = typeof input.size === 'number' ? input.size : null;
@@ -1424,11 +1484,16 @@ export async function manage(input: Record<string, unknown>, actor?: User) {
                   'DELETE FROM topic_enrollments WHERE user_id = $1 AND subject_id = $2',
                   [uId, sId]
                 );
+                await execute('DELETE FROM group_members WHERE user_id = $1 AND subject_id = $2', [
+                  uId,
+                  sId,
+                ]);
               }
             }
           } else {
             await execute('DELETE FROM enrollments WHERE user_id = $1', [uId]);
             await execute('DELETE FROM topic_enrollments WHERE user_id = $1', [uId]);
+            await execute('DELETE FROM group_members WHERE user_id = $1', [uId]);
           }
         }
 

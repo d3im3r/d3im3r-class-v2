@@ -15,17 +15,30 @@ import type { SystemSettings, ThemeModePreference } from '../server/settings';
 export function SystemSettingsPanel() {
   const [settings, setSettings] = useState<SystemSettings | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    setLoadError(null);
     fetch('/api/settings', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data) setSettings(data as SystemSettings);
+      .then(async (res) => {
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err?.error || 'No se pudo cargar la configuración del sistema.');
+        }
+        return (await res.json()) as SystemSettings;
       })
-      .catch(() => {
-        if (!cancelled) toast.error('No se pudo cargar la configuración del sistema.');
+      .then((data) => {
+        if (!cancelled) setSettings(data);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          const msg =
+            err instanceof Error ? err.message : 'No se pudo cargar la configuración del sistema.';
+          setLoadError(msg);
+          toast.error(msg);
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -39,12 +52,17 @@ export function SystemSettingsPanel() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!settings) return;
+    const sanitized: SystemSettings = {
+      ...settings,
+      rateLimitUserPerMin: Math.max(20, Math.min(2000, settings.rateLimitUserPerMin || 120)),
+      rateLimitAuthPerMin: Math.max(3, Math.min(200, settings.rateLimitAuthPerMin || 10)),
+    };
     setSaving(true);
     try {
       const res = await fetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(settings),
+        body: JSON.stringify(sanitized),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || 'Error guardando configuración');
@@ -57,11 +75,23 @@ export function SystemSettingsPanel() {
     }
   };
 
-  if (loading || !settings) {
+  if (loading) {
     return (
       <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-6">
         <Skeleton className="h-32 w-full rounded-2xl" />
         <Skeleton className="h-64 w-full rounded-2xl" />
+      </div>
+    );
+  }
+
+  if (loadError || !settings) {
+    return (
+      <div className="mx-auto max-w-4xl p-4 sm:p-6">
+        <Card className="border-destructive/40 bg-destructive/5">
+          <CardContent className="py-6 text-sm text-destructive">
+            {loadError || 'No se pudo cargar la configuración del sistema.'}
+          </CardContent>
+        </Card>
       </div>
     );
   }
@@ -218,12 +248,26 @@ export function SystemSettingsPanel() {
                 min={20}
                 max={2000}
                 disabled={!settings.rateLimitEnabled}
-                value={settings.rateLimitUserPerMin}
-                onChange={(e) =>
+                value={settings.rateLimitUserPerMin || ''}
+                onChange={(e) => {
+                  const val = e.target.value;
                   setSettings({
                     ...settings,
-                    rateLimitUserPerMin: Number(e.target.value) || 120,
-                  })
+                    rateLimitUserPerMin: val === '' ? 0 : Number(val),
+                  });
+                }}
+                onBlur={() =>
+                  setSettings((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          rateLimitUserPerMin: Math.max(
+                            20,
+                            Math.min(2000, prev.rateLimitUserPerMin || 120)
+                          ),
+                        }
+                      : prev
+                  )
                 }
               />
             </div>
@@ -236,12 +280,26 @@ export function SystemSettingsPanel() {
                 min={3}
                 max={200}
                 disabled={!settings.rateLimitEnabled}
-                value={settings.rateLimitAuthPerMin}
-                onChange={(e) =>
+                value={settings.rateLimitAuthPerMin || ''}
+                onChange={(e) => {
+                  const val = e.target.value;
                   setSettings({
                     ...settings,
-                    rateLimitAuthPerMin: Number(e.target.value) || 10,
-                  })
+                    rateLimitAuthPerMin: val === '' ? 0 : Number(val),
+                  });
+                }}
+                onBlur={() =>
+                  setSettings((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          rateLimitAuthPerMin: Math.max(
+                            3,
+                            Math.min(200, prev.rateLimitAuthPerMin || 10)
+                          ),
+                        }
+                      : prev
+                  )
                 }
               />
             </div>

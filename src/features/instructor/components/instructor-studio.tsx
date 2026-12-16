@@ -459,6 +459,7 @@ export function InstructorStudio({ initialSnapshot, user }: InstructorStudioProp
         ) : activeTab === 'cohorts' ? (
           activeCohort ? (
             <CohortScheduler
+              key={activeCohort.id}
               cohort={activeCohort}
               lessons={currentLessons}
               releases={snapshot.groupLessonReleases ?? []}
@@ -519,7 +520,9 @@ export function InstructorStudio({ initialSnapshot, user }: InstructorStudioProp
               <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-[var(--border)] text-center">
                 <span className="text-[11px] text-slate-500">Diapositivas / Frames</span>
                 <strong className="block text-xl font-bold text-slate-800 dark:text-slate-100 mt-1">
-                  {activeLesson.frames?.length ?? 0}
+                  {typeof activeLesson.frames === 'number'
+                    ? activeLesson.frames
+                    : (activeLesson.frames?.length ?? 0)}
                 </strong>
               </div>
               <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-[var(--border)] text-center">

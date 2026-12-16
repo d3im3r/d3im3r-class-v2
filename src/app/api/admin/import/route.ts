@@ -7,7 +7,7 @@ import {
 import { importLesson } from '@/features/administration/server/import-lesson';
 
 export const runtime = 'nodejs';
-export const maxDuration = 240;
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
   try {

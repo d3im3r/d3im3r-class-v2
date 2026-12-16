@@ -36,7 +36,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ all?
       const cookieName = process.env.AULA_SESSION_COOKIE ?? 'aula_session';
       const baseOpts =
         'Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax';
-      const res = Response.redirect(new URL('/', request.url), 302);
+      const res = new Response(null, {
+        status: 302,
+        headers: { Location: new URL('/', request.url).toString() },
+      });
       res.headers.append('Set-Cookie', `${cookieName}=; ${baseOpts}`);
       res.headers.append('Set-Cookie', `${cookieName}=; ${baseOpts}; Secure`);
       res.headers.append('Set-Cookie', `better-auth.session_token=; ${baseOpts}`);
@@ -145,6 +148,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ all
       return response;
     }
     if (action === 'dev-google') {
+      if (process.env.NODE_ENV === 'production') {
+        return Response.json({ error: 'No disponible en producción.' }, { status: 404 });
+      }
       sameOrigin(request);
       const input = await request.json().catch(() => ({}));
       const user = await loginDevGoogle(input);

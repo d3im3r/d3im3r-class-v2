@@ -2,7 +2,7 @@ import { requirePermission, sameOrigin, errorResponse, text } from '@/features/a
 import { rebuildLesson } from '@/features/administration/server/rebuild-lesson';
 
 export const runtime = 'nodejs';
-export const maxDuration = 240;
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
   try {

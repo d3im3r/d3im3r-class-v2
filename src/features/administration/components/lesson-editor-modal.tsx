@@ -95,9 +95,16 @@ export function LessonEditorModal({
     });
   };
 
+  const nextUniqueFrameId = () => {
+    const used = new Set(frames.map((f) => f.id));
+    let n = frames.length + 1;
+    while (used.has(`frame-${n}`)) n++;
+    return `frame-${n}`;
+  };
+
   // Añadir una nueva diapositiva
   const handleAddFrame = () => {
-    const newFrameId = `frame-${frames.length + 1}`;
+    const newFrameId = nextUniqueFrameId();
     const newFrame: Frame = {
       id: newFrameId,
       title: `Diapositiva ${frames.length + 1}`,
@@ -112,7 +119,7 @@ export function LessonEditorModal({
   // Duplicar diapositiva actual
   const handleDuplicateFrame = () => {
     const clone: Frame = JSON.parse(JSON.stringify(currentFrame));
-    clone.id = `frame-${frames.length + 1}`;
+    clone.id = nextUniqueFrameId();
     clone.title = `${clone.title} (Copia)`;
     const nextFrames = [...frames];
     nextFrames.splice(selectedFrameIndex + 1, 0, clone);

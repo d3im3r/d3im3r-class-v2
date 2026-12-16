@@ -5,7 +5,9 @@ import { userCatalog } from '@/features/learning/server/access';
 export async function GET(request: Request) {
   try {
     const user = await requireUser();
-    const catalog = await userCatalog(user);
+    const url = new URL(request.url);
+    const summaryOnly = url.searchParams.get('summary') === '1';
+    const catalog = await userCatalog(user, { includeFrames: !summaryOnly });
     const body = JSON.stringify(catalog);
     const etag = `"${createHash('sha256').update(body).digest('hex').slice(0, 24)}"`;
     const headers = {

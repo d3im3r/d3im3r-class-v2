@@ -119,6 +119,14 @@ type Snapshot = {
   groupMembers?: { groupId: string; userId: string; subjectId: string }[];
   groupLessonReleases?: GroupLessonRelease[];
 };
+function toLocalDateTimeInput(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 async function parseJson<T = any>(response: Response): Promise<T> {
   const text = await response.text();
   let data: any;
@@ -1913,15 +1921,16 @@ export function AdminPanel({
                                 onClick={async () => {
                                   try {
                                     setBusy(true);
-                                    const res = await fetch('/api/catalog');
-                                    const cat = await res.json();
-                                    const full = (cat.lessons || []).find(
-                                      (x: any) => x.id === l.id
+                                    const res = await fetch(
+                                      `/api/catalog/lessons/${encodeURIComponent(l.id)}`,
+                                      { cache: 'no-store' }
                                     );
-                                    if (!full)
+                                    if (!res.ok) {
                                       throw new Error(
                                         'No se pudo cargar el contenido de la clase.'
                                       );
+                                    }
+                                    const full = await res.json();
                                     setEditingLesson({
                                       lessonId: l.id,
                                       title: full.title,
@@ -1979,7 +1988,7 @@ export function AdminPanel({
                                       });
                                       setGroupScheduleDate(
                                         effectivePublishAt
-                                          ? new Date(effectivePublishAt).toISOString().slice(0, 16)
+                                          ? toLocalDateTimeInput(effectivePublishAt)
                                           : new Date(Date.now() + 86400000)
                                               .toISOString()
                                               .slice(0, 16)
@@ -2069,7 +2078,7 @@ export function AdminPanel({
                                       setSchedulingLessonId(l.id);
                                       setScheduleDate(
                                         l.publishAt
-                                          ? new Date(l.publishAt).toISOString().slice(0, 16)
+                                          ? toLocalDateTimeInput(l.publishAt)
                                           : new Date(Date.now() + 86400000)
                                               .toISOString()
                                               .slice(0, 16)
@@ -3430,8 +3439,8 @@ export function AdminPanel({
                               ) : (
                                 <ChevronDown size={15} className="shrink-0 text-muted-foreground" />
                               )}
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="block min-w-0">
+                                <span className="flex flex-wrap items-center gap-1.5">
                                   <strong className="text-xs font-semibold text-foreground truncate">
                                     {bucket.title}
                                   </strong>
@@ -3440,13 +3449,13 @@ export function AdminPanel({
                                       {bucket.badge}
                                     </span>
                                   )}
-                                </div>
+                                </span>
                                 {bucket.subtitle && (
                                   <span className="block text-[11px] text-muted-foreground truncate">
                                     {bucket.subtitle}
                                   </span>
                                 )}
-                              </div>
+                              </span>
                             </button>
                           </div>
                           <span className="rounded-full bg-background px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground border border-border">
@@ -3530,6 +3539,14 @@ export function AdminPanel({
                                             .filter((a) => a.userId === u.id)
                                             .map((a) => a.subjectId)
                                         );
+                                        const stMap: Record<string, string[]> = {};
+                                        (data.topicEnrollments ?? [])
+                                          .filter((te) => te.userId === u.id)
+                                          .forEach((te) => {
+                                            if (!stMap[te.subjectId]) stMap[te.subjectId] = [];
+                                            stMap[te.subjectId].push(te.topicId);
+                                          });
+                                        setStudentTopics(stMap);
                                         setBanSubject('');
                                         setBanReason('');
                                       }}

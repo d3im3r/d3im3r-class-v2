@@ -5,6 +5,7 @@ import {
   queryOne,
   execute,
   syncBetterAuthUser,
+  isDatabaseOverridden,
 } from '@/features/administration/server/database';
 import { hasPermission, type PermissionRequest, ac, roles } from './permissions';
 import { getAuth } from './better-auth';
@@ -113,6 +114,15 @@ export async function resetPassword(userId: string, newPasswordRaw: unknown) {
 const cookieName = process.env.AULA_SESSION_COOKIE ?? 'aula_session';
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 
+const syncedBetterAuthUsers = new Set<string>();
+
+function markUserSynced(id: string) {
+  if (syncedBetterAuthUsers.size >= 500) {
+    syncedBetterAuthUsers.clear();
+  }
+  syncedBetterAuthUsers.add(id);
+}
+
 export async function currentUser(): Promise<User | null> {
   let jar: any;
   try {
@@ -171,22 +181,35 @@ export async function currentUser(): Promise<User | null> {
       const role = (u.role === 'admin' ? 'admin' : u.role === 'teacher' ? 'teacher' : 'student') as
         'admin' | 'teacher' | 'student';
 
-      const existing = await queryOne<User>(
-        'SELECT id, name, username, role FROM users WHERE id = $1',
-        [u.id]
-      );
-
-      if (!existing) {
-        const uname =
-          u.username ??
-          u.email
-            .split('@')[0]
-            .toLowerCase()
-            .replace(/[^a-z0-9._+-]/g, '');
-        await execute(
-          'INSERT INTO users(id, name, username, password, role) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING',
-          [u.id, u.name, uname, 'google-oauth', role]
+      const useSyncCache = !isDatabaseOverridden();
+      if (!useSyncCache || !syncedBetterAuthUsers.has(u.id)) {
+        const existing = await queryOne<User>(
+          'SELECT id, name, username, role FROM users WHERE id = $1',
+          [u.id]
         );
+
+        if (!existing) {
+          const baseUname = (
+            u.username ??
+            u.email
+              .split('@')[0]
+              .toLowerCase()
+              .replace(/[^a-z0-9._+-]/g, '')
+          ).slice(0, 80);
+          const collision = await queryOne<{ id: string }>(
+            'SELECT id FROM users WHERE username = $1',
+            [baseUname]
+          );
+          const safeUname =
+            !collision || collision.id === u.id
+              ? baseUname || `user_${u.id.slice(0, 8)}`
+              : `${baseUname || 'user'}_${u.id.slice(0, 6)}`;
+          await execute(
+            'INSERT INTO users(id, name, username, password, role) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING',
+            [u.id, u.name, safeUname, 'google-oauth', role]
+          );
+        }
+        if (useSyncCache) markUserSynced(u.id);
       }
       return {
         id: u.id,
@@ -371,6 +394,9 @@ export async function login(input: Record<string, unknown>): Promise<User> {
 }
 
 export async function loginDevGoogle(input: Record<string, unknown>): Promise<User> {
+  if (process.env.NODE_ENV === 'production') {
+    throw new AppError('Acceso simulado no disponible en producción.', 403);
+  }
   const email =
     typeof input.email === 'string' && input.email.includes('@')
       ? input.email.trim().toLowerCase()
@@ -387,12 +413,20 @@ export async function loginDevGoogle(input: Record<string, unknown>): Promise<Us
     [username]
   );
 
+  if (user && user.role !== 'student') {
+    throw new AppError(
+      'El acceso simulado de Google solo está permitido para cuentas de estudiante.',
+      403
+    );
+  }
+
   if (!user) {
     user = { id: randomUUID(), name, username, role: 'student' };
     await execute(
       'INSERT INTO users(id, name, username, password, role) VALUES ($1, $2, $3, $4, $5)',
       [user.id, name, username, 'google-oauth', 'student']
     );
+    await syncBetterAuthUser(user.id, user.name, user.username, 'google-oauth', user.role);
     const subjects = await query<{ id: string }>('SELECT id FROM subjects');
     for (const s of subjects) {
       await execute(
@@ -402,7 +436,6 @@ export async function loginDevGoogle(input: Record<string, unknown>): Promise<Us
     }
   }
 
-  await syncBetterAuthUser(user.id, user.name, user.username, 'google-oauth', user.role);
   await startSession(user);
   return user;
 }

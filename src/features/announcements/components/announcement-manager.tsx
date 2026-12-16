@@ -44,6 +44,13 @@ export function AnnouncementManager({
   const [groupId, setGroupId] = useState<string>('all');
   const [pinned, setPinned] = useState(false);
 
+  useEffect(() => {
+    if (initialSubjectId) {
+      setSubjectId(initialSubjectId);
+      setGroupId('all');
+    }
+  }, [initialSubjectId]);
+
   const load = async () => {
     setLoading(true);
     try {
@@ -292,32 +299,34 @@ export function AnnouncementManager({
                   </p>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    className="h-8 w-8"
-                    onClick={() => handleTogglePin(item)}
-                    title={item.pinned ? 'Desfijar' : 'Fijar arriba'}
-                  >
-                    {item.pinned ? (
-                      <PinOff className="h-3.5 w-3.5" />
-                    ) : (
-                      <Pin className="h-3.5 w-3.5" />
-                    )}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    className="h-8 w-8 text-destructive hover:bg-destructive/10"
-                    onClick={() => handleDelete(item.id)}
-                    title="Eliminar comunicado"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
+                {(role === 'admin' || item.subjectId !== null) && (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      className="h-8 w-8"
+                      onClick={() => handleTogglePin(item)}
+                      title={item.pinned ? 'Desfijar' : 'Fijar arriba'}
+                    >
+                      {item.pinned ? (
+                        <PinOff className="h-3.5 w-3.5" />
+                      ) : (
+                        <Pin className="h-3.5 w-3.5" />
+                      )}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      className="h-8 w-8 text-destructive hover:bg-destructive/10"
+                      onClick={() => handleDelete(item.id)}
+                      title="Eliminar comunicado"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                )}
               </div>
             ))
           )}

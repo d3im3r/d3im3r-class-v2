@@ -144,7 +144,11 @@ export function studentLesson(lesson: Lesson): Lesson {
   };
 }
 
-export async function userCatalog(user: User): Promise<Catalog> {
+export async function userCatalog(
+  user: User,
+  options?: { includeFrames?: boolean }
+): Promise<Catalog> {
+  const includeFrames = options?.includeFrames ?? true;
   const canReadAll = user.role === 'admin';
   const canReadDraft = canReadAll || hasPermission(user, { lesson: ['readDraft'] });
 
@@ -228,6 +232,40 @@ export async function userCatalog(user: User): Promise<Catalog> {
   }
 
   const groupIds = [...new Set(userGroups.map((ug) => ug.group_id))];
+  const groupWindowRows =
+    groupIds.length > 0
+      ? await query<{
+          id: string;
+          is_active: boolean | null;
+          start_date: string | null;
+          end_date: string | null;
+        }>(
+          `SELECT id, is_active, start_date, end_date FROM subject_groups WHERE id IN (${groupIds.map((_, i) => `$${i + 1}`).join(',')})`,
+          groupIds
+        )
+      : [];
+  const blockedGroupIds = new Set<string>();
+  const nowMs = Date.now();
+  for (const grp of groupWindowRows) {
+    if (grp.is_active === false) {
+      blockedGroupIds.add(grp.id);
+      continue;
+    }
+    if (grp.start_date) {
+      const sMs = new Date(grp.start_date).getTime();
+      if (!Number.isNaN(sMs) && nowMs < sMs) {
+        blockedGroupIds.add(grp.id);
+        continue;
+      }
+    }
+    if (grp.end_date) {
+      const eMs = new Date(grp.end_date).getTime();
+      if (!Number.isNaN(eMs) && nowMs > eMs) {
+        blockedGroupIds.add(grp.id);
+      }
+    }
+  }
+
   const userReleases =
     groupIds.length > 0
       ? await query<{
@@ -260,23 +298,44 @@ export async function userCatalog(user: User): Promise<Catalog> {
     }
   }
 
-  // Consulta optimizada a lecciones: filtrado en PostgreSQL mediante ANY($1) si no es admin
+  // Consulta optimizada a lecciones: en modo ligero (includeFrames=false), PostgreSQL
+  // omite el arreglo JSONB `frames` antes de transmitir por red (~90% menos egress en Supabase Free).
+  const lessonSelectCols = includeFrames
+    ? `id, subject_id, status, revision, data, COALESCE(jsonb_array_length(data->'frames'), 0)::int AS frame_count`
+    : `id, subject_id, status, revision, (data - 'frames' - 'diagnostics') AS data, COALESCE(jsonb_array_length(data->'frames'), 0)::int AS frame_count`;
   const rawLessons = canReadAll
-    ? await query<{ id: string; subject_id: string; data: unknown; status: string }>(
-        'SELECT id, subject_id, data, status FROM lessons'
-      )
-    : await query<{ id: string; subject_id: string; data: unknown; status: string }>(
-        'SELECT id, subject_id, data, status FROM lessons WHERE subject_id = ANY($1)',
-        [Array.from(ids)]
-      );
+    ? await query<{
+        id: string;
+        subject_id: string;
+        status: string;
+        revision: number;
+        data: unknown;
+        frame_count: number;
+      }>(`SELECT ${lessonSelectCols} FROM lessons`)
+    : await query<{
+        id: string;
+        subject_id: string;
+        status: string;
+        revision: number;
+        data: unknown;
+        frame_count: number;
+      }>(`SELECT ${lessonSelectCols} FROM lessons WHERE subject_id = ANY($1)`, [Array.from(ids)]);
 
   const canReadPublished = hasPermission(user, { lesson: ['readPublished'] });
+  const canInspectSource = hasPermission(user, { tools: ['inspectSource'] });
   const lessons: Lesson[] = [];
 
   for (const row of rawLessons) {
     if (bannedSubjectSet.has(row.subject_id)) continue;
 
-    const data = parseData<Lesson>(row.data);
+    const parsed = parseData<Lesson>(row.data);
+    const data: Lesson = {
+      ...parsed,
+      frames: Array.isArray(parsed.frames) ? parsed.frames : [],
+      diagnostics: Array.isArray(parsed.diagnostics) ? parsed.diagnostics : [],
+      revision: Number(row.revision ?? 1),
+      frameCount: Number(row.frame_count ?? parsed.frames?.length ?? 0),
+    };
     if (!canReadDraft && !allowedTopicIdSet.has(data.topicId)) {
       continue;
     }
@@ -285,6 +344,9 @@ export async function userCatalog(user: User): Promise<Catalog> {
     let effectivePublishAt: string | null = data.publishAt ?? null;
 
     const userGroupId = userGroupBySubject.get(row.subject_id);
+    if (!canReadDraft && userGroupId && blockedGroupIds.has(userGroupId)) {
+      continue;
+    }
     if (userGroupId) {
       const rel = releaseByGroupAndLesson.get(`${userGroupId}:${row.id}`);
       if (rel) {
@@ -312,19 +374,32 @@ export async function userCatalog(user: User): Promise<Catalog> {
           source: '',
           diagnostics: [],
           frames: [],
+          frameCount: 0,
         });
       } else if (canReadDraft || canReadPublished) {
-        lessons.push({ ...data, status: effectiveStatus, publishAt: effectivePublishAt });
+        lessons.push({
+          ...data,
+          status: effectiveStatus,
+          publishAt: effectivePublishAt,
+          ...(includeFrames ? {} : { frames: [] }),
+        });
       }
     } else if (canReadDraft) {
-      lessons.push({ ...data, status: effectiveStatus, publishAt: effectivePublishAt });
+      lessons.push({
+        ...data,
+        status: effectiveStatus,
+        publishAt: effectivePublishAt,
+        ...(includeFrames ? {} : { frames: [] }),
+      });
     }
   }
 
-  if (!hasPermission(user, { tools: ['inspectSource'] })) {
+  if (!canInspectSource) {
     for (let i = 0; i < lessons.length; i++) {
       if (lessons[i].frames.length > 0) {
         lessons[i] = studentLesson(lessons[i]);
+      } else {
+        lessons[i] = { ...lessons[i], pdf: '', source: '', diagnostics: [] };
       }
     }
   }
@@ -339,6 +414,68 @@ export async function userCatalog(user: User): Promise<Catalog> {
     .filter((i) => canReadAll || institutionIds.has(i.id));
 
   return { institutions, subjects, lessons };
+}
+
+/**
+ * Carga bajo demanda una única clase con sus `frames` completos tras validar RBAC,
+ * vigencia de cohorte, programación `publishAt` y saneamiento de fuentes para estudiantes.
+ */
+export async function userLessonDetail(user: User, lessonId: string): Promise<Lesson | null> {
+  const allowed = await canReadLesson(user, lessonId);
+  if (!allowed) return null;
+
+  const row = await queryOne<{
+    id: string;
+    subject_id: string;
+    status: string;
+    revision: number;
+    data: unknown;
+  }>('SELECT id, subject_id, status, revision, data FROM lessons WHERE id = $1', [lessonId]);
+  if (!row) return null;
+
+  const parsed = parseData<Lesson>(row.data);
+  const canReadDraft = user.role === 'admin' || hasPermission(user, { lesson: ['readDraft'] });
+
+  let effectiveStatus: 'draft' | 'published' = row.status === 'published' ? 'published' : 'draft';
+  let effectivePublishAt: string | null = parsed.publishAt ?? null;
+
+  if (!canReadDraft) {
+    const memberGroup = await queryOne<{ group_id: string }>(
+      'SELECT group_id FROM group_members WHERE user_id = $1 AND subject_id = $2',
+      [user.id, row.subject_id]
+    );
+    if (memberGroup) {
+      const rel = await queryOne<{ status: string; publish_at: string | null }>(
+        'SELECT status, publish_at FROM group_lesson_releases WHERE group_id = $1 AND lesson_id = $2',
+        [memberGroup.group_id, lessonId]
+      );
+      if (rel) {
+        if (rel.status === 'published' || rel.status === 'draft') {
+          effectiveStatus = rel.status as 'draft' | 'published';
+        }
+        if (rel.publish_at !== undefined) {
+          effectivePublishAt = rel.publish_at;
+        }
+      }
+    }
+  }
+
+  const frames = Array.isArray(parsed.frames) ? parsed.frames : [];
+  let lesson: Lesson = {
+    ...parsed,
+    frames,
+    diagnostics: Array.isArray(parsed.diagnostics) ? parsed.diagnostics : [],
+    status: effectiveStatus,
+    publishAt: effectivePublishAt,
+    revision: Number(row.revision ?? 1),
+    frameCount: frames.length,
+  };
+
+  if (!hasPermission(user, { tools: ['inspectSource'] })) {
+    lesson = studentLesson(lesson);
+  }
+
+  return lesson;
 }
 
 export async function userProgress(user: User): Promise<Progress> {
@@ -384,6 +521,12 @@ export async function userSupportResources(
 
   const canReadAll = user.role === 'admin' || user.role === 'teacher';
   if (canReadAll) return raw;
+
+  const isBanned = await queryOne(
+    'SELECT 1 FROM subject_bans WHERE user_id = $1 AND subject_id = $2',
+    [user.id, subjectId]
+  );
+  if (isBanned) return [];
 
   // Para estudiantes: si el grupo está expirado o inactivo, no tienen recursos
   const memberGroup = await queryOne<{ group_id: string }>(

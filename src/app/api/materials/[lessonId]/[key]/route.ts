@@ -8,6 +8,7 @@ import {
   execute,
   readLesson,
   downloadFromStorage,
+  createSignedStorageUrl,
   uploadToStorage,
   MATERIALS_BUCKET,
 } from '@/features/administration/server/database';
@@ -174,10 +175,31 @@ export async function GET(
 
     // 3. Si está en Supabase Storage
     if (row && !row.path.startsWith('/') && !existsSync(row.path)) {
+      if (!(await canReadResource(user, lessonId, row)))
+        throw new AppError('Recurso no encontrado.', 404);
+
+      // Para archivos binarios no-SVG (PDF, ZIP, etc.), redirigir con URL firmada directa a Supabase Storage
+      // evitando retransmitir megabytes por las funciones Serverless de Vercel.
+      if (row.mime !== 'image/svg+xml') {
+        const signedUrl = await createSignedStorageUrl(
+          MATERIALS_BUCKET,
+          row.path,
+          300,
+          row.mime.startsWith('text/') ? row.name : undefined
+        );
+        if (signedUrl) {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: signedUrl,
+              'Cache-Control': 'private, no-store',
+            },
+          });
+        }
+      }
+
       const { data, error } = await downloadFromStorage(MATERIALS_BUCKET, row.path);
       if (!error && data) {
-        if (!(await canReadResource(user, lessonId, row)))
-          throw new AppError('Recurso no encontrado.', 404);
         const etag = `"${key}-${createHash('sha256').update(data).digest('hex').slice(0, 16)}"`;
         const headers = {
           'Content-Type': row.mime || 'application/octet-stream',

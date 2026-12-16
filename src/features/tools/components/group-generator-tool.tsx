@@ -99,7 +99,9 @@ export function GroupGeneratorTool({
       toast.info('No hay estudiantes disponibles para conformar equipos.');
       return;
     }
-    const next = generateBalancedGroups(students, { mode: splitMode, value: splitValue });
+    const safeVal = Math.max(1, splitValue || 1);
+    if (safeVal !== splitValue) setSplitValue(safeVal);
+    const next = generateBalancedGroups(students, { mode: splitMode, value: safeVal });
     setGroups(next);
     toast.success(`${next.length} equipos generados de forma balanceada.`);
   };
@@ -289,8 +291,12 @@ export function GroupGeneratorTool({
                   type="number"
                   min={1}
                   max={Math.max(1, students.length || 20)}
-                  value={splitValue}
-                  onChange={(e) => setSplitValue(Math.max(1, Number(e.target.value) || 1))}
+                  value={splitValue || ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSplitValue(val === '' ? 0 : Math.max(0, Number(val)));
+                  }}
+                  onBlur={() => setSplitValue((prev) => Math.max(1, prev || 1))}
                   className="h-9 text-xs"
                 />
               </div>

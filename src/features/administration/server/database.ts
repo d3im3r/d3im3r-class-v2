@@ -21,6 +21,10 @@ export function resetDatabaseOverride() {
   overrideClient = null;
 }
 
+export function isDatabaseOverridden(): boolean {
+  return overrideClient !== null;
+}
+
 export function getPgPool(): Pool {
   if (overrideClient) return overrideClient as any;
   if (!process.env.DATABASE_URL) {
@@ -36,13 +40,15 @@ export function getPgPool(): Pool {
     }
     const isLocalDb =
       connStr.includes('localhost') || connStr.includes('127.0.0.1') || connStr.includes('::1');
+    const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 
     g.__pgPool = new Pool({
       connectionString: connStr,
       ssl: isLocalDb ? false : { rejectUnauthorized: false },
-      max: 10,
-      idleTimeoutMillis: 30000,
+      max: isServerless ? 3 : 10,
+      idleTimeoutMillis: isServerless ? 10000 : 30000,
       connectionTimeoutMillis: 10000,
+      allowExitOnIdle: isServerless,
     });
     g.__pgPoolUrl = connStr;
 
@@ -59,8 +65,11 @@ export function getSupabase(): SupabaseClient | null {
   const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '';
   const key =
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SECRET_KEY ||
     process.env.SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
     '';
 
   if (!url || !key) {
@@ -82,7 +91,7 @@ export async function uploadToStorage(
   const cleanPath = filePath.replace(/^\/+/, '');
   const supabase = getSupabase();
   if (!supabase) {
-    return `/api/${bucket}/${cleanPath}`;
+    throw new Error('Supabase Storage no configurado.');
   }
   const buffer =
     typeof data === 'string'
@@ -91,10 +100,23 @@ export async function uploadToStorage(
         ? data
         : Buffer.from(data);
 
-  const { error } = await supabase.storage.from(bucket).upload(cleanPath, buffer, {
+  let { error } = await supabase.storage.from(bucket).upload(cleanPath, buffer, {
     contentType: mimeType,
     upsert: true,
   });
+
+  if (error && /bucket not found|nosuchbucket/i.test(error.message ?? '')) {
+    const created = await supabase.storage.createBucket(bucket, {
+      public: bucket === LOGOS_BUCKET,
+    });
+    if (!created.error || /already exists/i.test(created.error.message ?? '')) {
+      const retry = await supabase.storage.from(bucket).upload(cleanPath, buffer, {
+        contentType: mimeType,
+        upsert: true,
+      });
+      error = retry.error;
+    }
+  }
 
   if (error) {
     console.error(`[Supabase Storage Upload Error] bucket=${bucket} path=${cleanPath}:`, error);
@@ -152,10 +174,32 @@ export function getStoragePublicUrl(bucket: string, filePath: string): string {
   return publicUrl;
 }
 
+export async function createSignedStorageUrl(
+  bucket: string,
+  filePath: string,
+  expiresInSeconds = 300,
+  downloadName?: string
+): Promise<string | null> {
+  try {
+    const supabase = getSupabase();
+    if (!supabase) return null;
+    const cleanPath = filePath.replace(/^\/+/, '');
+    const options = downloadName ? { download: downloadName } : undefined;
+    const { data, error } = await supabase.storage
+      .from(bucket)
+      .createSignedUrl(cleanPath, expiresInSeconds, options);
+    if (error || !data?.signedUrl) return null;
+    return data.signedUrl;
+  } catch {
+    return null;
+  }
+}
+
 let schemaEnsuredPromise: Promise<void> | null = null;
 
 export async function ensureDatabaseSchema(client?: PoolClient | Pool): Promise<void> {
   if (overrideClient) return;
+  if (process.env.SKIP_RUNTIME_DDL === '1') return;
 
   if (!schemaEnsuredPromise) {
     schemaEnsuredPromise = (async () => {

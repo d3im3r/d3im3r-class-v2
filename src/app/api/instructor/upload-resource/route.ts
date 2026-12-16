@@ -30,6 +30,15 @@ export async function POST(request: Request) {
       throw new AppError('Debes seleccionar un archivo para subir.', 400);
     }
 
+    const maxBytes = process.env.VERCEL ? 4 * 1024 * 1024 : 25 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      const maxMb = Math.round(maxBytes / (1024 * 1024));
+      throw new AppError(
+        `El archivo supera el límite máximo permitido (${maxMb} MB). Para archivos más grandes, compártelo como enlace externo.`,
+        413
+      );
+    }
+
     if (user.role === 'teacher') {
       const allowedSubs = await userAccessibleSubjectIds(user);
       if (!allowedSubs || !allowedSubs.has(subjectId)) {

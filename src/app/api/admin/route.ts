@@ -16,9 +16,11 @@ export async function POST(request: Request) {
     sameOrigin(request);
     const user = await requirePermission({ campus: ['manage'] });
     const data = await request.json();
-    await manage(data, user);
+    const result = await manage(data, user);
     const updated = await snapshot(user);
-    return Response.json(updated, { headers: { 'Cache-Control': 'no-store' } });
+    return Response.json(result !== undefined ? { ...updated, result } : updated, {
+      headers: { 'Cache-Control': 'no-store' },
+    });
   } catch (error) {
     return errorResponse(error);
   }

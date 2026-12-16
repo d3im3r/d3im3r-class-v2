@@ -1,0 +1,23 @@
+name: Supabase Keep-Alive
+
+on:
+  schedule:
+    # Runs every 4 days at 12:00 UTC to prevent Supabase Free Tier 7-day auto-pause
+    - cron: '0 12 */4 * *'
+  workflow_dispatch:
+
+jobs:
+  ping-health:
+    name: Ping /api/health
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check health endpoint
+        env:
+          APP_HEALTH_URL: ${{ vars.APP_HEALTH_URL }}
+        run: |
+          if [ -z "$APP_HEALTH_URL" ]; then
+            echo "APP_HEALTH_URL repository variable is not set; skipping keep-alive ping."
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 20 "$APP_HEALTH_URL"
+          echo ""

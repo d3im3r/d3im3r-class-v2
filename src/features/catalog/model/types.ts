@@ -28,7 +28,13 @@ export type Lesson = {
   toolsEnabled?: boolean;
   order?: number;
   publishAt?: string | null;
+  frameCount?: number;
+  revision?: number;
 };
+
+export function lessonFrameCount(lesson: Pick<Lesson, 'frames' | 'frameCount'>): number {
+  return lesson.frames.length > 0 ? lesson.frames.length : (lesson.frameCount ?? 0);
+}
 export type Institution = {
   id: string;
   name: string;

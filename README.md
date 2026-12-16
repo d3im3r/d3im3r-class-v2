@@ -7,8 +7,8 @@
   <p>Interactive academic platform for LaTeX Beamer lessons, hybrid TikZ vector diagrams, cohort management, and role-based classroom tools.</p>
   <p>Created by <a href="https://github.com/d3im3r">d3im3r</a></p>
   <p>
-    <a href="https://github.com/d3im3r/d3im3r-class"><img src="https://img.shields.io/badge/version-v0.0.1--beta-facc15?style=flat" alt="Version 0.0.1-beta" /></a>
-    <a href="https://github.com/d3im3r/d3im3r-class/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088ff?style=flat&amp;logo=githubactions&amp;logoColor=white" alt="CI" /></a>
+    <a href="https://github.com/d3im3r/d3im3r-class-v2"><img src="https://img.shields.io/badge/version-v0.0.1--beta-facc15?style=flat" alt="Version 0.0.1-beta" /></a>
+    <a href="https://github.com/d3im3r/d3im3r-class-v2/actions/workflows/ci.yml"><img src="https://github.com/d3im3r/d3im3r-class-v2/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-22-5fa04e?style=flat&amp;logo=nodedotjs&amp;logoColor=white" alt="Node.js 22" /></a>
   </p>
   <p>
@@ -115,8 +115,8 @@ Requires **Node.js 22+** and **npm**.
 ### 1. Clone and install dependencies
 
 ```bash
-git clone https://github.com/d3im3r/d3im3r-class.git
-cd d3im3r-class
+git clone https://github.com/d3im3r/d3im3r-class-v2.git
+cd d3im3r-class-v2
 npm ci
 ```
 
@@ -204,7 +204,7 @@ npm test
 npm run build
 ```
 
-The test suite runs **76 automated unit and integration tests** covering:
+The test suite runs **79 automated unit and integration tests** covering:
 - RBAC enforcement, least-privilege access, and operational roles (Admin / Instructor / Student).
 - Initial admin setup, Better Auth sessions, and `Account + IP` rate limiting.
 - LaTeX Beamer parser, math blocks, structured algorithms, and TikZ fallback compilation.

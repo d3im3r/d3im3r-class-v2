@@ -46,6 +46,7 @@ export function CourseAnalyticsPanel({
   const [cohortId, setCohortId] = useState<string>(initialCohortId || 'all');
   const [report, setReport] = useState<CourseAnalyticsReport | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [tierFilter, setTierFilter] = useState<'all' | StudentProgressTier>('all');
   const [exporting, setExporting] = useState(false);
@@ -67,16 +68,29 @@ export function CourseAnalyticsPanel({
     if (!subjectId) return;
     let cancelled = false;
     setLoading(true);
+    setLoadError(null);
     const params = new URLSearchParams({ subjectId });
     if (cohortId && cohortId !== 'all') params.set('cohortId', cohortId);
 
     fetch(`/api/analytics?${params.toString()}`, { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: CourseAnalyticsReport | null) => {
+      .then(async (res) => {
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err?.error || 'No se pudieron cargar las métricas de progreso.');
+        }
+        return (await res.json()) as CourseAnalyticsReport;
+      })
+      .then((data) => {
         if (!cancelled) setReport(data);
       })
-      .catch(() => {
-        if (!cancelled) toast.error('No se pudieron cargar las métricas de progreso.');
+      .catch((err) => {
+        if (!cancelled) {
+          const msg =
+            err instanceof Error ? err.message : 'No se pudieron cargar las métricas de progreso.';
+          setReport(null);
+          setLoadError(msg);
+          toast.error(msg);
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -233,7 +247,7 @@ export function CourseAnalyticsPanel({
         </CardContent>
       </Card>
 
-      {loading || !report ? (
+      {loading ? (
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Skeleton className="h-28 rounded-2xl" />
@@ -243,6 +257,15 @@ export function CourseAnalyticsPanel({
           </div>
           <Skeleton className="h-64 rounded-2xl" />
         </div>
+      ) : loadError || !report ? (
+        <Card className="border-destructive/40 bg-destructive/5">
+          <CardContent className="flex items-center gap-3 py-6 text-sm text-destructive">
+            <AlertTriangle className="h-5 w-5 shrink-0" />
+            <span>
+              {loadError || 'No hay datos de analítica disponibles para esta asignatura.'}
+            </span>
+          </CardContent>
+        </Card>
       ) : (
         <>
           {/* KPIs */}

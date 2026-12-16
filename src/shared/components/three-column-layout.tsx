@@ -90,6 +90,8 @@ export function ThreeColumnLayout({
   const [isMobile, setIsMobile] = useState(false);
   const [mobileDrawer, setMobileDrawer] = useState<'none' | 'left' | 'right'>('none');
 
+  const hasRightContent = Boolean(rightContent);
+
   // Inicializar estado guardado en localStorage
   useEffect(() => {
     try {
@@ -99,7 +101,7 @@ export function ThreeColumnLayout({
       }
       const savedRight = localStorage.getItem(`${storageKeyPrefix}:right`);
       if (savedRight !== null) {
-        setRightOpen(savedRight === 'true' && Boolean(rightContent));
+        setRightOpen(savedRight === 'true' && hasRightContent);
       }
     } catch {}
 
@@ -109,24 +111,7 @@ export function ThreeColumnLayout({
     checkMobile();
     window.addEventListener('resize', checkMobile);
     return () => window.removeEventListener('resize', checkMobile);
-  }, [storageKeyPrefix, rightContent]);
-
-  // Atajos de teclado para alternar paneles: Ctrl+[ (izq) y Ctrl+] (der)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === '[') {
-        e.preventDefault();
-        toggleLeft();
-      } else if ((e.ctrlKey || e.metaKey) && e.key === ']') {
-        e.preventDefault();
-        toggleRight();
-      } else if (e.key === 'Escape' && mobileDrawer !== 'none') {
-        setMobileDrawer('none');
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [mobileDrawer, leftOpen, rightOpen]);
+  }, [storageKeyPrefix, hasRightContent]);
 
   const toggleLeft = useCallback(() => {
     if (isMobile) {
@@ -144,7 +129,7 @@ export function ThreeColumnLayout({
   }, [isMobile, storageKeyPrefix, onLeftToggle]);
 
   const toggleRight = useCallback(() => {
-    if (!rightContent) return;
+    if (!hasRightContent) return;
     if (isMobile) {
       setMobileDrawer((prev) => (prev === 'right' ? 'none' : 'right'));
       return;
@@ -157,7 +142,24 @@ export function ThreeColumnLayout({
       onRightToggle?.(next);
       return next;
     });
-  }, [isMobile, rightContent, storageKeyPrefix, onRightToggle]);
+  }, [hasRightContent, isMobile, storageKeyPrefix, onRightToggle]);
+
+  // Atajos de teclado para alternar paneles: Ctrl+[ (izq) y Ctrl+] (der)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === '[') {
+        e.preventDefault();
+        toggleLeft();
+      } else if ((e.ctrlKey || e.metaKey) && e.key === ']') {
+        e.preventDefault();
+        toggleRight();
+      } else if (e.key === 'Escape' && mobileDrawer !== 'none') {
+        setMobileDrawer('none');
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mobileDrawer, toggleLeft, toggleRight]);
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-[var(--background)] text-[var(--foreground)]">

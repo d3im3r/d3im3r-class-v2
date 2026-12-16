@@ -70,13 +70,16 @@ export async function POST(request: Request) {
     const storagePath = `${id}-${version}${ext}`;
 
     let uploadedPath = storagePath;
+    let storedInBucket = false;
     try {
       await uploadToStorage(LOGOS_BUCKET, storagePath, bytes, mime);
+      storedInBucket = true;
     } catch {
       uploadedPath = `data:${mime};base64,${bytes.toString('base64')}`;
     }
 
-    const base64Data = bytes.toString('base64');
+    // Evitar duplicar el Base64 en PostgreSQL (cuota 500 MB Free) si ya se subió a Supabase Storage
+    const base64Data = storedInBucket ? '' : bytes.toString('base64');
     await execute(
       `INSERT INTO institution_logos(id, mime, data, path)
        VALUES ($1, $2, $3, $4)

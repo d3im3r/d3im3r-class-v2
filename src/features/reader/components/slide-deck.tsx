@@ -680,8 +680,8 @@ export function SlideDeck({
                         setIndexOpen(false);
                       }}
                     >
-                      <div className="index-card-header">
-                        <div className="index-card-meta-left">
+                      <span className="index-card-header">
+                        <span className="index-card-meta-left">
                           <span className="index-card-num">{i + 1}</span>
                           {isCurrent && (
                             <span className="index-status-pill current">Viendo ahora</span>
@@ -694,12 +694,12 @@ export function SlideDeck({
                               <Check size={11} /> Visto
                             </span>
                           )}
-                        </div>
-                        <div className="index-card-badges">
+                        </span>
+                        <span className="index-card-badges">
                           {hasDiagram && <span className="index-badge diagram">SVG</span>}
                           {hasCode && <span className="index-badge code">Python</span>}
-                        </div>
-                      </div>
+                        </span>
+                      </span>
                       <span className="index-card-section">{f.section}</span>
                       <strong className="index-card-title">
                         {f.title.replace(/\$([^\$]+)\$/g, '$1')}

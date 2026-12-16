@@ -34,7 +34,20 @@ import {
   Megaphone,
   Sliders,
 } from 'lucide-react';
-import type { Catalog, Lesson, Subject, SupportResource } from '../model/types';
+import {
+  lessonFrameCount,
+  type Catalog,
+  type Lesson,
+  type Subject,
+  type SupportResource,
+} from '../model/types';
+import {
+  clearLessonCache,
+  getCachedLesson,
+  mergeCatalogSummary,
+  setCachedLesson,
+} from '../lib/lesson-cache';
+import { Skeleton } from '@/components/ui/skeleton';
 import { getSubjectAreaMeta } from '../model/subject-areas';
 import { SubjectAreaIllustration } from './subject-area-icon';
 import { StudentCodeEnrollModal } from './student-code-enroll-modal';
@@ -117,10 +130,10 @@ export function Workspace({
     .toUpperCase();
   async function refreshCatalog() {
     try {
-      const response = await fetch('/api/catalog', { cache: 'no-store' });
+      const response = await fetch('/api/catalog?summary=1', { cache: 'no-store' });
       if (!response.ok) throw new Error();
       const next = (await response.json()) as Catalog;
-      setCatalog(next);
+      setCatalog((prev) => mergeCatalogSummary(prev, next));
       setLessonId((currentId) =>
         currentId && !next.lessons.some((l) => l.id === currentId) ? null : currentId
       );
@@ -134,6 +147,7 @@ export function Workspace({
   useAppRefresh(refreshCatalog);
   async function logout() {
     try {
+      clearLessonCache(user.id);
       if (typeof window !== 'undefined') {
         sessionStorage.clear();
         localStorage.clear();
@@ -158,6 +172,9 @@ export function Workspace({
   const [enrollModalOpen, setEnrollModalOpen] = useState(false);
   const [enrollModalInitialCode, setEnrollModalInitialCode] = useState('');
   const [subjectResources, setSubjectResources] = useState<SupportResource[]>([]);
+  const [loadingLessonId, setLoadingLessonId] = useState<string | null>(null);
+  const [lessonLoadError, setLessonLoadError] = useState('');
+  const pendingFrameJump = useRef<number | null>(null);
   const canManageCampus = hasPermission(user, { campus: ['manage'] }),
     canUseTools = hasPermission(user, { tools: ['use'] }),
     canInspectSource = hasPermission(user, { tools: ['inspectSource'] }),
@@ -177,16 +194,19 @@ export function Workspace({
       setEnrollModalOpen(true);
     }
     const id = params.get('class');
-    if (catalog.lessons.some((l) => l.id === id)) {
-      setLessonId(id);
+    if (id && catalog.lessons.some((l) => l.id === id)) {
+      const l = catalog.lessons.find((x) => x.id === id)!;
       const n = Number(params.get('frame'));
-      if (Number.isInteger(n) && n >= 0) {
-        const l = catalog.lessons.find((l) => l.id === id)!;
-        setFrameIndex(Math.min(n, l.frames.length - 1));
+      const total = lessonFrameCount(l);
+      if (Number.isInteger(n) && n >= 0 && total > 0) {
+        const clamped = Math.min(n, total - 1);
+        pendingFrameJump.current = clamped;
+        setFrameIndex(clamped);
       }
+      setLessonId(id);
     }
     setReady(true);
-  }, [catalog, canManageCampus]);
+  }, [canManageCampus]);
 
   useEffect(() => {
     if (!ready) return;
@@ -201,8 +221,81 @@ export function Workspace({
     history.replaceState(null, '', url);
   }, [lessonId, frameIndex, ready]);
   const lesson = catalog.lessons.find((l) => l.id === lessonId);
-  const frame = lesson?.frames[Math.min(frameIndex, lesson.frames.length - 1)];
-  const reading = !!lesson && !!frame && view !== 'admin',
+  const frame =
+    lesson && lesson.frames.length > 0
+      ? lesson.frames[Math.min(frameIndex, lesson.frames.length - 1)]
+      : undefined;
+
+  // Carga bajo demanda + caché persistente por revisión de clase (ahorro de egress y ancho de banda)
+  useEffect(() => {
+    if (!lesson || lesson.frames.length > 0 || lessonFrameCount(lesson) === 0) return;
+
+    const cached = getCachedLesson(user.id, lesson.id, lesson.revision, lesson.status);
+    if (cached && cached.frames.length > 0) {
+      setCatalog((prev) => ({
+        ...prev,
+        lessons: prev.lessons.map((item) => (item.id === cached.id ? cached : item)),
+      }));
+      const desired = pendingFrameJump.current;
+      pendingFrameJump.current = null;
+      if (desired !== null) {
+        setFrameIndex(Math.min(desired, cached.frames.length - 1));
+      } else {
+        const done = progress[cached.id] ?? [];
+        const nextUnread = cached.frames.findIndex((f) => !done.includes(f.id));
+        setFrameIndex(nextUnread < 0 ? 0 : nextUnread);
+      }
+      setLessonLoadError('');
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingLessonId(lesson.id);
+    setLessonLoadError('');
+
+    fetch(`/api/catalog/lessons/${encodeURIComponent(lesson.id)}`)
+      .then(async (res) => {
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err?.error || 'No se pudo cargar el contenido de esta clase.');
+        }
+        return (await res.json()) as Lesson;
+      })
+      .then((fullLesson) => {
+        if (cancelled) return;
+        setCachedLesson(user.id, fullLesson);
+        setCatalog((prev) => ({
+          ...prev,
+          lessons: prev.lessons.map((item) => (item.id === fullLesson.id ? fullLesson : item)),
+        }));
+        const desired = pendingFrameJump.current;
+        pendingFrameJump.current = null;
+        if (desired !== null && fullLesson.frames.length > 0) {
+          setFrameIndex(Math.min(desired, fullLesson.frames.length - 1));
+        } else if (fullLesson.frames.length > 0) {
+          const done = progress[fullLesson.id] ?? [];
+          const nextUnread = fullLesson.frames.findIndex((f) => !done.includes(f.id));
+          setFrameIndex(nextUnread < 0 ? 0 : nextUnread);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          const msg =
+            err instanceof Error ? err.message : 'No se pudo cargar el contenido de esta clase.';
+          setLessonLoadError(msg);
+          toast.error(msg);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingLessonId(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [lesson?.id, lesson?.revision, lesson?.status, lesson?.frames.length, user.id]);
+
+  const reading = !!lesson && (!!frame || loadingLessonId === lesson.id) && view !== 'admin',
     overlayNavigation = compact || reading,
     sidebarShown = overlayNavigation ? mobile : !sidebarCollapsed,
     drawerOpen = overlayNavigation && sidebarShown;
@@ -284,10 +377,10 @@ export function Workspace({
     let targetCatalog = catalog;
     if (!catalog.lessons.some((l) => l.id === id)) {
       try {
-        const response = await fetch('/api/catalog', { cache: 'no-store' });
+        const response = await fetch('/api/catalog?summary=1', { cache: 'no-store' });
         if (response.ok) {
           const next = (await response.json()) as Catalog;
-          setCatalog(next);
+          setCatalog((prev) => mergeCatalogSummary(prev, next));
           targetCatalog = next;
         }
       } catch {}
@@ -297,6 +390,7 @@ export function Workspace({
       window.location.href = `/?class=${id}`;
       return;
     }
+    pendingFrameJump.current = 0;
     setLessonId(id);
     setFrameIndex(0);
     setView('course');
@@ -304,10 +398,15 @@ export function Workspace({
   }
   function openLesson(l: Lesson) {
     setReturnToAdmin(false);
+    pendingFrameJump.current = null;
     setLessonId(l.id);
-    const done = progress[l.id] ?? [];
-    const next = l.frames.findIndex((f) => !done.includes(f.id));
-    setFrameIndex(next < 0 ? 0 : next);
+    if (l.frames.length > 0) {
+      const done = progress[l.id] ?? [];
+      const next = l.frames.findIndex((f) => !done.includes(f.id));
+      setFrameIndex(next < 0 ? 0 : next);
+    } else {
+      setFrameIndex(0);
+    }
     setMobile(false);
   }
   async function toggle(id: string, forceCompleted?: boolean) {
@@ -329,15 +428,22 @@ export function Workspace({
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
-      const nextDone = completed
-        ? [...new Set([...(progress[lessonId] ?? []), id])]
-        : (progress[lessonId] ?? []).filter((item) => item !== id);
-      setProgress((p) => ({
-        ...p,
-        [lessonId]: nextDone,
-      }));
+      let completedAll = false;
+      setProgress((p) => {
+        const current = p[lessonId] ?? [];
+        const nextDone = completed
+          ? [...new Set([...current, id])]
+          : current.filter((item) => item !== id);
+        if (completed && lesson.frames.length > 0 && nextDone.length === lesson.frames.length) {
+          completedAll = true;
+        }
+        return {
+          ...p,
+          [lessonId]: nextDone,
+        };
+      });
       setSaveError('');
-      if (completed && lesson.frames.length > 0 && nextDone.length === lesson.frames.length) {
+      if (completedAll) {
         fireCelebration();
         toast.success(`¡Felicitaciones! Has completado el 100% de «${lesson.title}» 🎓🎉`, {
           description: 'Todo tu avance se ha registrado exitosamente en tu perfil.',
@@ -423,7 +529,7 @@ export function Workspace({
   function subjectCard(s: Subject) {
     const lessons = catalog.lessons.filter((l) => l.subjectId === s.id);
     const institution = catalog.institutions.find((i) => i.id === s.institutionId)!;
-    const count = lessons.reduce((n, l) => n + l.frames.length, 0);
+    const count = lessons.reduce((n, l) => n + lessonFrameCount(l), 0);
     const completed = lessons.reduce((n, l) => n + (progress[l.id]?.length ?? 0), 0);
     return (
       <article className={`subject-card ${s.icon}`} key={s.id}>
@@ -862,6 +968,37 @@ export function Workspace({
               seed={toolSeed}
               initialLanguage={toolLanguage}
             />
+          ) : lesson && (loadingLessonId === lesson.id || lessonLoadError) && !frame ? (
+            <div className="mx-auto max-w-4xl space-y-4 p-6">
+              {lessonLoadError ? (
+                <div className="rounded-2xl border border-destructive/40 bg-destructive/5 p-6 text-center space-y-3">
+                  <p className="text-sm font-medium text-destructive">{lessonLoadError}</p>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setLessonLoadError('');
+                      setLessonId(null);
+                    }}
+                  >
+                    Volver al catálogo
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between">
+                    <div className="space-y-2">
+                      <Skeleton className="h-4 w-32" />
+                      <Skeleton className="h-7 w-72" />
+                    </div>
+                    <Button variant="ghost" size="sm" onClick={() => setLessonId(null)}>
+                      Volver
+                    </Button>
+                  </div>
+                  <Skeleton className="h-40 w-full rounded-2xl" />
+                  <Skeleton className="h-56 w-full rounded-2xl" />
+                </>
+              )}
+            </div>
           ) : lesson && frame ? (
             <LessonReader
               key={lesson.id}
@@ -1177,7 +1314,7 @@ export function Workspace({
                                         <h4>{l.title}</h4>
                                         <p>
                                           {l.subtitle ? `${l.subtitle} · ` : ''}
-                                          {l.frames.length} bloques{' '}
+                                          {lessonFrameCount(l)} bloques{' '}
                                           {canReadDraft && l.status === 'draft' && (
                                             <span className="status-badge draft">Borrador</span>
                                           )}
@@ -1296,11 +1433,11 @@ export function Workspace({
                   </div>
                   {(() => {
                     const totalBlocks = catalog.lessons.reduce(
-                      (acc, l) => acc + l.frames.length,
+                      (acc, l) => acc + lessonFrameCount(l),
                       0
                     );
                     const completedBlocks = catalog.lessons.reduce(
-                      (acc, l) => acc + Math.min(progress[l.id]?.length ?? 0, l.frames.length),
+                      (acc, l) => acc + Math.min(progress[l.id]?.length ?? 0, lessonFrameCount(l)),
                       0
                     );
                     const pct =
@@ -1321,6 +1458,10 @@ export function Workspace({
                   <div className="progress-lessons">
                     {catalog.lessons.map((l) => {
                       const count = progress[l.id]?.length ?? 0;
+                      const totalFrames = lessonFrameCount(l);
+                      const pctLesson =
+                        totalFrames > 0 ? Math.min(100, (count / totalFrames) * 100) : 0;
+                      const isLockedFuture = totalFrames === 0 && Boolean(l.publishAt);
                       return (
                         <article key={l.id}>
                           <span className="stat-icon sage">
@@ -1329,15 +1470,21 @@ export function Workspace({
                           <div>
                             <h3>{l.title}</h3>
                             <p>
-                              {count} de {l.frames.length} bloques leídos
+                              {isLockedFuture
+                                ? 'Clase programada próximamente'
+                                : `${count} de ${totalFrames} bloques leídos`}
                             </p>
                             <div className="progress-track">
-                              <i style={{ width: `${(count / l.frames.length) * 100}%` }} />
+                              <i style={{ width: `${pctLesson}%` }} />
                             </div>
                           </div>
-                          <Button variant="outline" onClick={() => openLesson(l)}>
-                            Continuar
-                            <ArrowRight size={15} />
+                          <Button
+                            variant="outline"
+                            disabled={totalFrames === 0}
+                            onClick={() => openLesson(l)}
+                          >
+                            {isLockedFuture ? 'Próximamente' : 'Continuar'}
+                            {!isLockedFuture && <ArrowRight size={15} />}
                           </Button>
                         </article>
                       );

@@ -7,7 +7,7 @@ import {
 import { previewRoster, importRoster } from '@/features/administration/server/student-roster';
 
 export const runtime = 'nodejs';
-export const maxDuration = 120;
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
   try {

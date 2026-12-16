@@ -71,7 +71,7 @@ export function CreateCohortModal({
       }
 
       toast.success(`Cohorte «${name}» creada con éxito 🎉`);
-      onSuccess(data.id);
+      onSuccess(data.result?.id ?? data.id ?? '');
       onClose();
     } catch (err: any) {
       toast.error(err.message || 'No se pudo crear la cohorte.');

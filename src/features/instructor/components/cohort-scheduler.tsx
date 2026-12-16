@@ -101,7 +101,7 @@ export function CohortScheduler({
       }
 
       toast.success(
-        `¡Calendario proyectado! Se programaron ${data.releases?.length ?? lessons.length} clases con candado progresivo.`
+        `¡Calendario proyectado! Se programaron ${data.result?.releases?.length ?? data.releases?.length ?? lessons.length} clases con candado progresivo.`
       );
       onReleasesUpdated();
     } catch (err: any) {
@@ -367,10 +367,13 @@ export function CohortScheduler({
                       value={toInputDatetime(publishAt)}
                       onChange={(e) => {
                         const val = e.target.value;
-                        handleUpdateSingleRelease(
-                          lesson.id,
-                          val ? new Date(val).toISOString() : null
-                        );
+                        if (!val) {
+                          handleUpdateSingleRelease(lesson.id, null);
+                          return;
+                        }
+                        const parsed = new Date(val);
+                        if (Number.isNaN(parsed.getTime())) return;
+                        handleUpdateSingleRelease(lesson.id, parsed.toISOString());
                       }}
                       className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-slate-50 dark:bg-slate-800 text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
                     />

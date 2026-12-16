@@ -34,6 +34,7 @@ export function SupportResourcesPanel({
   className = '',
 }: SupportResourcesPanelProps) {
   const [filter, setFilter] = useState<'all' | 'lesson' | 'subject'>('all');
+  const effectiveFilter = filter === 'lesson' && !currentLessonId ? 'all' : filter;
 
   const lessonResources = resources.filter(
     (r) => currentLessonId && r.lessonId === currentLessonId
@@ -41,7 +42,11 @@ export function SupportResourcesPanel({
   const subjectResources = resources.filter((r) => !r.lessonId);
 
   const displayedResources =
-    filter === 'lesson' ? lessonResources : filter === 'subject' ? subjectResources : resources;
+    effectiveFilter === 'lesson'
+      ? lessonResources
+      : effectiveFilter === 'subject'
+        ? subjectResources
+        : resources;
 
   const formatFileSize = (bytes?: number) => {
     if (!bytes) return '';
@@ -76,7 +81,7 @@ export function SupportResourcesPanel({
             type="button"
             onClick={() => setFilter('all')}
             className={`px-2 py-1 rounded-md transition-colors ${
-              filter === 'all'
+              effectiveFilter === 'all'
                 ? 'bg-white dark:bg-slate-700 shadow-xs font-semibold text-slate-800 dark:text-white'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
             }`}
@@ -88,7 +93,7 @@ export function SupportResourcesPanel({
               type="button"
               onClick={() => setFilter('lesson')}
               className={`px-2 py-1 rounded-md transition-colors ${
-                filter === 'lesson'
+                effectiveFilter === 'lesson'
                   ? 'bg-white dark:bg-slate-700 shadow-xs font-semibold text-slate-800 dark:text-white'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
               }`}
@@ -100,7 +105,7 @@ export function SupportResourcesPanel({
             type="button"
             onClick={() => setFilter('subject')}
             className={`px-2 py-1 rounded-md transition-colors ${
-              filter === 'subject'
+              effectiveFilter === 'subject'
                 ? 'bg-white dark:bg-slate-700 shadow-xs font-semibold text-slate-800 dark:text-white'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
             }`}

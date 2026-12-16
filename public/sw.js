@@ -1,8 +1,6 @@
-const CACHE_NAME = 'aula-pwa-v1';
-const OFFLINE_URL = '/';
+const CACHE_NAME = 'aula-pwa-v2';
 
 const ASSETS_TO_CACHE = [
-  '/',
   '/manifest.webmanifest',
   '/favicon-192x192.png',
   '/favicon-512x512.png',
@@ -29,22 +27,32 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+function isCacheableStaticAsset(url) {
+  return (
+    url.pathname.startsWith('/_next/static/') ||
+    url.pathname.startsWith('/brand/') ||
+    url.pathname.startsWith('/assets/') ||
+    url.pathname === '/manifest.webmanifest' ||
+    /^\/(favicon|apple-touch-icon).*\.(png|ico|svg)$/.test(url.pathname)
+  );
+}
+
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
-  const url = event.request.url;
-  if (
-    url.includes('/api/') ||
-    url.includes('/_next/data') ||
-    url.includes('/_next/webpack-hmr') ||
-    !url.startsWith('http')
-  ) {
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+
+  // Nunca interceptar ni cachear rutas API, HMR ni documentos HTML autenticados
+  if (!isCacheableStaticAsset(url)) {
     return;
   }
 
+  // Cache-first para recursos estáticos inmutables (ahorra transferencia en Vercel Free Tier)
   event.respondWith(
-    fetch(event.request)
-      .then((response) => {
+    caches.match(event.request).then((cached) => {
+      if (cached) return cached;
+      return fetch(event.request).then((response) => {
         if (response.status === 200 && response.type === 'basic') {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => {
@@ -52,15 +60,7 @@ self.addEventListener('fetch', (event) => {
           });
         }
         return response;
-      })
-      .catch(() =>
-        caches.match(event.request).then((cached) => {
-          if (cached) return cached;
-          if (event.request.headers.get('accept')?.includes('text/html')) {
-            return caches.match(OFFLINE_URL);
-          }
-          return undefined;
-        })
-      )
+      });
+    })
   );
 });

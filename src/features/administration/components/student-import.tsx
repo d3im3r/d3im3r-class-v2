@@ -39,7 +39,9 @@ export function StudentImport({
       if (!response.ok) throw new Error(result.error);
       if (mode === 'preview') {
         setPreview(result);
-        toast.info(`Planilla analizada: ${result.totalRows} filas detectadas.`);
+        toast.info(
+          `Planilla analizada: ${result.total ?? result.totalRows ?? 0} filas detectadas.`
+        );
       } else {
         await onImported();
         setPreview(null);

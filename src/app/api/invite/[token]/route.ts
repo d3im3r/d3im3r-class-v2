@@ -1,4 +1,4 @@
-import { currentUser, errorResponse, AppError } from '@/features/auth/server/auth';
+import { currentUser, sameOrigin, errorResponse, AppError } from '@/features/auth/server/auth';
 import { queryOne, execute } from '@/features/administration/server/database';
 import { randomUUID } from 'node:crypto';
 
@@ -108,6 +108,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ toke
         subjectId: invite.subject_id,
         topicId: invite.topic_id,
         topicName: invite.topic_name,
+        groupId: invite.group_id,
+        groupName: invite.group_name,
         subjectName: invite.subject_name,
         subjectCode: invite.subject_code,
         description: invite.description,
@@ -122,6 +124,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ toke
 
 export async function POST(request: Request, { params }: { params: Promise<{ token: string }> }) {
   try {
+    sameOrigin(request);
     const { token } = await params;
     const invite = await queryOne<{
       subject_id: string;
@@ -151,6 +154,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
         );
       }
       if (invite.group_id) {
+        await execute('DELETE FROM group_members WHERE user_id = $1 AND subject_id = $2', [
+          user.id,
+          invite.subject_id,
+        ]);
         await execute(
           'INSERT INTO group_members(group_id, user_id, subject_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
           [invite.group_id, user.id, invite.subject_id]
@@ -168,14 +175,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
       [invite.subject_id, user.id]
     );
 
-    if (existing) {
-      if (existing.status === 'approved' && !isBanned) {
-        return Response.json({
-          ok: true,
-          status: 'approved',
-          message: 'Tu inscripción ya fue aprobada por el docente.',
-        });
-      }
+    if (existing && existing.status === 'pending') {
       return Response.json({
         ok: true,
         status: 'pending',

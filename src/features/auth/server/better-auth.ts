@@ -1,9 +1,20 @@
+import dns from 'node:dns';
+import net from 'node:net';
 import { betterAuth } from 'better-auth';
 import { username, admin, bearer } from 'better-auth/plugins';
 import { nextCookies } from 'better-auth/next-js';
 import { getPgPool } from '@/features/administration/server/database';
 import { passwordHash, passwordMatches } from './auth';
 import { ac, roles } from './permissions';
+
+// Evita timeouts intermitentes de Happy Eyeballs (ETIMEDOUT / ENETUNREACH IPv6)
+// al intercambiar el código OAuth con https://oauth2.googleapis.com/token en redes IPv4.
+try {
+  dns.setDefaultResultOrder('ipv4first');
+  net.setDefaultAutoSelectFamilyAttemptTimeout?.(5000);
+} catch {
+  // Entornos sin soporte nativo de dns/net
+}
 
 function getDatabase() {
   return getPgPool();
@@ -96,6 +107,12 @@ function createAuth() {
       password: {
         hash: async (password) => passwordHash(password),
         verify: async ({ password, hash }) => passwordMatches(password, hash),
+      },
+    },
+    account: {
+      accountLinking: {
+        enabled: true,
+        trustedProviders: ['google'],
       },
     },
     socialProviders: hasGoogle
